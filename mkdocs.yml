@@ -1,0 +1,92 @@
+site_name: MyBestReviews
+site_description: Storefront Review Showcase & Vector PDF/SVG Poster Generator for Google Maps & Tripadvisor
+site_url: https://diligent-vibecoder.github.io/MyBestReviews/
+repo_url: https://github.com/diligent-vibecoder/MyBestReviews
+repo_name: diligent-vibecoder/MyBestReviews
+edit_uri: edit/main/docs/
+exclude_docs: |
+  requirements.txt
+
+theme:
+  name: material
+  language: en
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue
+      accent: amber
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue
+      accent: amber
+      toggle:
+        icon: material/weather-night
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+
+plugins:
+  - search
+  - i18n:
+      docs_structure: suffix
+      fallback_to_default: true
+      reconfigure_material: true
+      reconfigure_search: true
+      languages:
+        - locale: en
+          default: true
+          name: English
+          build: true
+        - locale: it
+          name: Italiano
+          build: true
+          site_description: "Vetrina Recensioni & Generatore di Poster Vettoriali PDF/SVG per Google Maps e Tripadvisor"
+          nav_translations:
+            Overview: Panoramica
+            Getting Started: Per Iniziare
+            Installation & First Launch: Installazione e Primo Avvio
+            Importing Real Reviews: Importare Recensioni Reali
+            User Guide: Guida Utente
+            Posters, Tabs & Exports: Poster, Schede ed Esportazioni
+            Optional AI Ranking & Releases: Classifica AI Opzionale e Rilasci
+
+markdown_extensions:
+  - admonition
+  - tables
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.inlinehilite
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+nav:
+  - Overview: index.md
+  - Getting Started:
+      - Installation & First Launch: installation.md
+      - Importing Real Reviews: importing-reviews.md
+  - User Guide:
+      - Posters, Tabs & Exports: posters-and-exports.md
+      - Optional AI Ranking & Releases: ai-ranking-and-building.md

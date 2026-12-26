@@ -1,14 +1,16 @@
 # MyBestReviews
 
-**English** · [Italiano](README.it.md)
-
 [![Download Desktop App](https://img.shields.io/github/v/release/diligent-vibecoder/MyBestReviews?include_prereleases&label=Download%20Desktop%20App&style=for-the-badge&logo=github&color=2ea44f)](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest)
-[![Usage Guide](https://img.shields.io/badge/Docs-Usage%20Guide-2563eb?style=for-the-badge&logo=readthedocs&logoColor=white)](docs/USAGE.md)
+[![Read Documentation (EN)](https://img.shields.io/badge/Docs%20(EN)-GitHub%20Pages-2563eb?style=for-the-badge&logo=readthedocs&logoColor=white)](https://diligent-vibecoder.github.io/MyBestReviews/)
+[![Leggi Documentazione (IT)](https://img.shields.io/badge/Docs%20(IT)-Italiano-0284c7?style=for-the-badge&logo=readthedocs&logoColor=white)](https://diligent-vibecoder.github.io/MyBestReviews/it/)
 
 [![CI](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/ci.yml/badge.svg)](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/ci.yml)
+[![Docs Deployment](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/docs.yml/badge.svg)](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/docs.yml)
 [![Build & Publish Release](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/release.yml/badge.svg)](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/release.yml)
 [![License: CC0-1.0](https://img.shields.io/badge/License-CC0_1.0-lightgrey.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-blue.svg)](#download-desktop-app)
+
+**Language / Lingua:** **English** · [**Leggi questo README in Italiano →**](README.it.md) · [**Documentation (EN)**](https://diligent-vibecoder.github.io/MyBestReviews/) · [**Documentazione (IT)**](https://diligent-vibecoder.github.io/MyBestReviews/it/)
 
 A lightweight **Tauri v2 + Rust + SQLite** desktop app enabling small shop, café, and restaurant owners to display authentic **Google Maps** and **Tripadvisor** customer reviews and overall scores on a single printable poster or digital display screen (vector **PDF & SVG**)—with **zero scrolling** and **zero review editing**.
 
@@ -26,7 +28,7 @@ Grab the pre-built installer for your platform below, or browse [**All Releases 
 | **Linux** (x86_64) | [**⬇ Download `.deb` (Ubuntu / Debian)**](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_Linux_amd64.deb) | [`.AppImage` (Universal)](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_Linux_amd64.AppImage) · [`.rpm` (Fedora / RHEL)](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_Linux_x86_64.rpm) |
 
 > [!NOTE]
-> **Unsigned Installers:** Pre-built installers are currently unsigned. On **macOS**, run `xattr -cr /Applications/MyBestReviews.app` if Gatekeeper blocks first launch; on **Windows**, click **More info → Run anyway** in SmartScreen. See [**docs/USAGE.md**](docs/USAGE.md#installing-unsigned-builds) for full instructions.
+> **Unsigned Installers:** Pre-built installers are currently unsigned. On **macOS**, run `xattr -cr /Applications/MyBestReviews.app` if Gatekeeper blocks first launch; on **Windows**, click **More info → Run anyway** in SmartScreen. See [**Installation & First Launch**](https://diligent-vibecoder.github.io/MyBestReviews/installation/) for full instructions.
 
 ---
 
@@ -42,8 +44,12 @@ Grab the pre-built installer for your platform below, or browse [**All Releases 
 
 ## Documentation
 
-- [**Usage & Setup Guide (`docs/USAGE.md`)**](docs/USAGE.md) — Installing unsigned builds, importing Google Maps / Tripadvisor reviews, optional OpenRouter AI setup, and exporting posters.
-- [**Building & Releasing (`docs/BUILDING.md`)**](docs/BUILDING.md) — Local development prerequisites, running tests, building installers, cutting GitHub Releases, and optional encrypted activation codes.
+Browse the full bilingual documentation site on GitHub Pages (**[English](https://diligent-vibecoder.github.io/MyBestReviews/)** · **[Italiano](https://diligent-vibecoder.github.io/MyBestReviews/it/)**):
+
+- [**Installation & First Launch**](https://diligent-vibecoder.github.io/MyBestReviews/installation/) — Pre-built installers, unsigned build instructions, local data directory, and building from source.
+- [**Importing Real Reviews**](https://diligent-vibecoder.github.io/MyBestReviews/importing-reviews/) — Google Takeout `.zip`, Google Business Profile OAuth 2.0, Tripadvisor Content API, and read-only JSON/CSV archives.
+- [**Posters, Tabs & Exports**](https://diligent-vibecoder.github.io/MyBestReviews/posters-and-exports/) — Offline filtering, saved selection tabs, templates, Auto-Fit 1 Page, QR cards, and vector PDF/SVG exports.
+- [**Optional AI Ranking & Releases**](https://diligent-vibecoder.github.io/MyBestReviews/ai-ranking-and-building/) — OpenRouter `typesafe/jev-1.14` ranking, Query Tester, encrypted family activation codes, and automated GitHub Releases.
 
 ## Quick Start (Development)
 

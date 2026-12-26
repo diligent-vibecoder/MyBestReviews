@@ -90,7 +90,7 @@ jobs:
             - **macOS (Intel x64)**: `MyBestReviews_macOS_Intel.dmg`
             - **Linux (x86_64)**: `MyBestReviews_Linux_amd64.deb`, `MyBestReviews_Linux_amd64.AppImage`, or `MyBestReviews_Linux_x86_64.rpm`
 
-            > **Note:** Installers are currently unsigned. See [docs/USAGE.md](https://github.com/diligent-vibecoder/MyBestReviews/blob/main/docs/USAGE.md#installing-unsigned-builds) for quick macOS Gatekeeper / Windows SmartScreen instructions.
+            > **Note:** Installers are currently unsigned. See the [Installation Guide (EN)](https://diligent-vibecoder.github.io/MyBestReviews/installation/) / [Guida all'Installazione (IT)](https://diligent-vibecoder.github.io/MyBestReviews/it/installation/) for quick macOS Gatekeeper / Windows SmartScreen instructions.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
