@@ -59,7 +59,7 @@ Generated installers are placed under `src-tauri/target/release/bundle/`.
 
 The repository includes two workflows:
 - **`.github/workflows/ci.yml`** — runs `cargo test` on every push and pull request to `main`.
-- **`.github/workflows/release.yml`** — builds installers for **Windows** (`.msi`, `.exe`), **macOS** (`.dmg` for Apple Silicon + Intel), and **Linux** (`.AppImage`, `.deb`, `.rpm`) and uploads them to a **Draft GitHub Release**.
+- **`.github/workflows/release.yml`** — builds installers for **Windows** (`.msi`, `.exe`), **macOS** (`.dmg` for Apple Silicon + Intel), and **Linux** (`.AppImage`, `.deb`, `.rpm`), renames them to evergreen OS filenames, and publishes them directly to a GitHub Release.
 
 ### Cutting a New Release
 
@@ -73,7 +73,7 @@ The repository includes two workflows:
    git tag v0.2.0
    git push origin main --tags
    ```
-4. Wait for the **Release** workflow to finish, then review and publish the generated **Draft Release** on GitHub.
+4. Wait for the **Build & Publish Release** workflow to finish — the new release and 1-click README download links update automatically.
 
 You can also trigger the **Release** workflow manually from the **Actions** tab via **Run workflow**.
 

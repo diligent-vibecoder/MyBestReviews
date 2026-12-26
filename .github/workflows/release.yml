@@ -1,10 +1,15 @@
-name: Release
+name: Build & Publish Release
 
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Existing or new Git tag to publish to (e.g., v0.1.0)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -18,20 +23,16 @@ jobs:
         include:
           - label: macOS Apple Silicon (aarch64)
             platform: macos-latest
-            rust_target: aarch64-apple-darwin
-            args: '--target aarch64-apple-darwin'
+            args: "--target aarch64-apple-darwin"
           - label: macOS Intel (x86_64)
             platform: macos-latest
-            rust_target: x86_64-apple-darwin
-            args: '--target x86_64-apple-darwin'
+            args: "--target x86_64-apple-darwin"
           - label: Linux (x86_64 — AppImage, deb, rpm)
             platform: ubuntu-22.04
-            rust_target: ''
-            args: ''
+            args: ""
           - label: Windows (x86_64 — msi, exe)
             platform: windows-latest
-            rust_target: ''
-            args: ''
+            args: ""
 
     runs-on: ${{ matrix.platform }}
 
@@ -44,15 +45,15 @@ jobs:
         with:
           node-version: lts/*
 
-      - name: Setup Rust stable
+      - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust_target }}
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: "./src-tauri -> target"
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -74,20 +75,79 @@ jobs:
       - name: Install Tauri CLI
         run: npm install
 
-      - name: Build and upload installers
-        uses: tauri-apps/tauri-action@v0
+      - name: Build and upload Tauri release bundles
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__
-          releaseName: 'MyBestReviews v__VERSION__'
+          tagName: ${{ inputs.tag_name || github.ref_name }}
+          releaseName: "MyBestReviews ${{ inputs.tag_name || github.ref_name }}"
+          tauriScript: npm run tauri
           releaseBody: |
-            Download the installer for your operating system from the assets below:
-            - **Windows**: `.msi` or `-setup.exe`
-            - **macOS**: `.dmg` (`aarch64` for Apple Silicon M1–M4, `x64` for Intel)
-            - **Linux**: `.AppImage`, `.deb`, or `.rpm`
+            Download the pre-built installer for your operating system from the assets below:
+            - **Windows (x64)**: `MyBestReviews_Windows_x64-setup.exe` or `MyBestReviews_Windows_x64.msi`
+            - **macOS (Apple Silicon M1–M4)**: `MyBestReviews_macOS_AppleSilicon.dmg`
+            - **macOS (Intel x64)**: `MyBestReviews_macOS_Intel.dmg`
+            - **Linux (x86_64)**: `MyBestReviews_Linux_amd64.deb`, `MyBestReviews_Linux_amd64.AppImage`, or `MyBestReviews_Linux_x86_64.rpm`
 
-            > **Note:** These installers are currently unsigned. See [docs/USAGE.md](https://github.com/diligent-vibecoder/MyBestReviews/blob/main/docs/USAGE.md#installing-unsigned-builds) for quick macOS Gatekeeper / Windows SmartScreen instructions.
-          releaseDraft: true
+            > **Note:** Installers are currently unsigned. See [docs/USAGE.md](https://github.com/diligent-vibecoder/MyBestReviews/blob/main/docs/USAGE.md#installing-unsigned-builds) for quick macOS Gatekeeper / Windows SmartScreen instructions.
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+  upload-stable-aliases:
+    name: Publish Evergreen Installer Filenames
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Rename release assets to clean, evergreen OS filenames
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p dist-aliases
+          gh release download "$TAG_NAME" --repo "$REPO" --dir dist-aliases
+
+          cd dist-aliases
+          OLD_ASSETS=()
+          for f in *; do
+            [ -f "$f" ] && OLD_ASSETS+=("$f")
+          done
+
+          shopt -s nullglob
+          for src in *.exe; do mv "$src" MyBestReviews_Windows_x64-setup.exe; done
+          for src in *.msi; do mv "$src" MyBestReviews_Windows_x64.msi; done
+          for src in *_aarch64.dmg; do mv "$src" MyBestReviews_macOS_AppleSilicon.dmg; done
+          for src in *_x64.dmg; do mv "$src" MyBestReviews_macOS_Intel.dmg; done
+          for src in *.AppImage; do mv "$src" MyBestReviews_Linux_amd64.AppImage; done
+          for src in *.deb; do mv "$src" MyBestReviews_Linux_amd64.deb; done
+          for src in *.rpm; do mv "$src" MyBestReviews_Linux_x86_64.rpm; done
+
+          NEW_ASSETS=()
+          for f in \
+            MyBestReviews_Windows_x64-setup.exe \
+            MyBestReviews_Windows_x64.msi \
+            MyBestReviews_macOS_AppleSilicon.dmg \
+            MyBestReviews_macOS_Intel.dmg \
+            MyBestReviews_Linux_amd64.AppImage \
+            MyBestReviews_Linux_amd64.deb \
+            MyBestReviews_Linux_x86_64.rpm; do
+            [ -f "$f" ] && NEW_ASSETS+=("$f")
+          done
+
+          if [ ${#NEW_ASSETS[@]} -gt 0 ]; then
+            gh release upload "$TAG_NAME" --repo "$REPO" --clobber "${NEW_ASSETS[@]}"
+          fi
+
+          for old in "${OLD_ASSETS[@]}"; do
+            keep=false
+            for new in "${NEW_ASSETS[@]}"; do
+              if [ "$old" = "$new" ]; then keep=true; break; fi
+            done
+            if [ "$keep" = false ]; then
+              gh release delete-asset "$TAG_NAME" "$old" --repo "$REPO" --yes || true
+            fi
+          done

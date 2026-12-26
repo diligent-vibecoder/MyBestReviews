@@ -1,10 +1,32 @@
 # MyBestReviews
 
+[![Download Desktop App](https://img.shields.io/github/v/release/diligent-vibecoder/MyBestReviews?include_prereleases&label=Download%20Desktop%20App&style=for-the-badge&logo=github&color=2ea44f)](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest)
+[![Usage Guide](https://img.shields.io/badge/Docs-Usage%20Guide-2563eb?style=for-the-badge&logo=readthedocs&logoColor=white)](docs/USAGE.md)
+
 [![CI](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/ci.yml/badge.svg)](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/ci.yml)
-[![Release](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/release.yml/badge.svg)](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/release.yml)
+[![Build & Publish Release](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/release.yml/badge.svg)](https://github.com/diligent-vibecoder/MyBestReviews/actions/workflows/release.yml)
 [![License: CC0-1.0](https://img.shields.io/badge/License-CC0_1.0-lightgrey.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-blue.svg)](#download-desktop-app)
 
 A lightweight **Tauri v2 + Rust + SQLite** desktop app enabling small shop, café, and restaurant owners to display authentic **Google Maps** and **Tripadvisor** customer reviews and overall scores on a single printable poster or digital display screen (vector **PDF & SVG**)—with **zero scrolling** and **zero review editing**.
+
+---
+
+## Download Desktop App
+
+Grab the pre-built installer for your platform below, or browse [**All Releases →**](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest).
+
+| Operating System | Primary Installer (1-Click Download) | Alternative Formats |
+| :--- | :--- | :--- |
+| **Windows** (x64) | [**⬇ Download `.exe` Setup**](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_Windows_x64-setup.exe) | [`.msi` Installer](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_Windows_x64.msi) |
+| **macOS** (Apple Silicon M1–M4) | [**⬇ Download `.dmg` (Apple Silicon)**](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_macOS_AppleSilicon.dmg) | — |
+| **macOS** (Intel x64) | [**⬇ Download `.dmg` (Intel x64)**](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_macOS_Intel.dmg) | — |
+| **Linux** (x86_64) | [**⬇ Download `.deb` (Ubuntu / Debian)**](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_Linux_amd64.deb) | [`.AppImage` (Universal)](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_Linux_amd64.AppImage) · [`.rpm` (Fedora / RHEL)](https://github.com/diligent-vibecoder/MyBestReviews/releases/latest/download/MyBestReviews_Linux_x86_64.rpm) |
+
+> [!NOTE]
+> **Unsigned Installers:** Pre-built installers are currently unsigned. On **macOS**, run `xattr -cr /Applications/MyBestReviews.app` if Gatekeeper blocks first launch; on **Windows**, click **More info → Run anyway** in SmartScreen. See [**docs/USAGE.md**](docs/USAGE.md#installing-unsigned-builds) for full instructions.
+
+---
 
 ## Key Features
 
@@ -14,12 +36,6 @@ A lightweight **Tauri v2 + Rust + SQLite** desktop app enabling small shop, caf�
 - **Multiple Saved Selection Tabs**: Keep separate review boards per platform or language (e.g., *Main Window (English)*, *Vetrina Italiano*, *16:9 Screen*), with **Auto-Fit 1 Page** or manual font sizing and overflow protection.
 - **Main Poster + Counter QR Card**: Toggle the *"Leave us a review"* QR code on or off the main sheet while always generating a separate printable counter QR card (vector PDF & SVG).
 - **Demo Mode + Built-in Owner Guide (`?`)**: Ships with watermarked multi-language demo reviews and step-by-step instructions for loading real reviews.
-
-## Download & Install
-
-Prebuilt installers for **Windows** (`.msi`, `.exe`), **macOS** (`.dmg` for Apple Silicon & Intel), and **Linux** (`.AppImage`, `.deb`, `.rpm`) are published on the [**Releases**](https://github.com/diligent-vibecoder/MyBestReviews/releases) page.
-
-> **Note:** Installers are currently unsigned. See [**docs/USAGE.md**](docs/USAGE.md#installing-unsigned-builds) for quick instructions on opening unsigned builds on macOS and Windows.
 
 ## Documentation
 
