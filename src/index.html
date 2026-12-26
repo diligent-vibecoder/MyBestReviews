@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en" data-platform="google_maps">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <title>MyBestReviews — Storefront Review Showcase &amp; Poster Generator</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="top-bar">
+    <div class="brand-group">
+      <div class="app-mark" aria-hidden="true">★</div>
+      <div>
+        <h1 class="app-title">MyBestReviews</h1>
+        <p class="app-subtitle">Authentic Storefront Review Posters &amp; QR Cards</p>
+      </div>
+    </div>
+
+    <nav class="platform-switcher" aria-label="Review Platform">
+      <button type="button" class="platform-btn" id="btn-platform-google" data-platform="google_maps" aria-pressed="true">
+        <span class="platform-dot google-dot" aria-hidden="true"></span>
+        <span>Google Maps</span>
+      </button>
+      <button type="button" class="platform-btn" id="btn-platform-tripadvisor" data-platform="tripadvisor" aria-pressed="false">
+        <span class="platform-dot ta-dot" aria-hidden="true"></span>
+        <span>Tripadvisor</span>
+      </button>
+    </nav>
+
+    <div class="top-actions">
+      <div class="store-mode-cluster">
+        <button type="button" class="status-badge demo" id="btn-store-status" title="Configure store details or connect real verified reviews">
+          <span class="status-indicator" id="store-status-dot" aria-hidden="true"></span>
+          <span id="store-status-label">DEMO MODE</span>
+        </button>
+        <button type="button" class="help-icon-btn" id="btn-open-guide" aria-label="How to exit Demo Mode and load all real reviews">?</button>
+      </div>
+
+      <button type="button" class="btn btn-outline btn-sm" id="btn-open-store-settings">
+        Store &amp; QR Setup
+      </button>
+
+      <button type="button" class="btn btn-outline btn-sm ai-pill" id="btn-open-activation">
+        <span id="ai-status-label">AI Assist (Optional)</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- SAVED SELECTION TABS BAR (SEPARATE MEMORY PER PLATFORM / LANGUAGE) -->
+  <section class="selection-tabs-bar" aria-label="Saved review selections">
+    <div class="tabs-scroll-wrap">
+      <div class="selection-tablist" id="selection-tablist" role="tablist" aria-label="Saved selection boards"></div>
+    </div>
+    <div class="tab-bar-actions">
+      <button type="button" class="btn btn-xs btn-secondary" id="btn-new-tab">+ New Selection</button>
+      <button type="button" class="btn btn-xs btn-ghost" id="btn-dup-tab" title="Duplicate current selection tab">Duplicate</button>
+      <button type="button" class="btn btn-xs btn-ghost" id="btn-rename-tab" title="Rename current selection tab">Rename</button>
+      <button type="button" class="btn btn-xs btn-ghost danger-text" id="btn-delete-tab" title="Delete current selection tab">Delete</button>
+    </div>
+  </section>
+
+  <main class="workspace-grid">
+    <!-- LEFT PANE: INTERNAL FILTERS, JEV RANKING & IMMUTABLE REVIEW PICKER -->
+    <section class="left-pane" aria-labelledby="curation-heading">
+      <div class="pane-card filters-card">
+        <div class="card-header-row">
+          <h2 id="curation-heading">1. Browse &amp; Filter Reviews</h2>
+          <span class="integrity-note">Verbatim &amp; uneditable</span>
+        </div>
+
+        <search class="filters-grid">
+          <div class="filter-group full-span">
+            <div class="filter-label-row">
+              <span class="filter-label">Languages</span>
+              <span class="offline-tag">Auto-detected offline · No API key needed</span>
+            </div>
+            <div class="lang-pills-row" id="lang-pills-row" role="group" aria-label="Filter by detected review language"></div>
+          </div>
+
+          <div class="filter-group">
+            <label class="filter-label" for="select-min-rating">Minimum Score</label>
+            <select id="select-min-rating" class="control-select">
+              <option value="5">5.0 only (Top score)</option>
+              <option value="4">4.0 and above</option>
+              <option value="3">3.0 and above</option>
+              <option value="1">All ratings (1.0+)</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label class="filter-label" for="select-date-preset">When Written</label>
+            <select id="select-date-preset" class="control-select">
+              <option value="all">All time</option>
+              <option value="30d">Last 30 days</option>
+              <option value="6m">Last 6 months</option>
+              <option value="12m">Last 12 months</option>
+              <option value="custom">Custom date range</option>
+            </select>
+          </div>
+
+          <div class="filter-group custom-dates-row" id="custom-dates-row" hidden>
+            <div>
+              <label class="filter-label" for="input-date-from">From</label>
+              <input type="date" id="input-date-from" class="control-input" />
+            </div>
+            <div>
+              <label class="filter-label" for="input-date-to">To</label>
+              <input type="date" id="input-date-to" class="control-input" />
+            </div>
+          </div>
+
+          <div class="filter-group full-span">
+            <label class="filter-label" for="select-ranking-preset">Sort Order</label>
+            <select id="select-ranking-preset" class="control-select">
+              <option value="most_recent">Most Recent First (Offline)</option>
+              <option value="highest_rated">Highest Rated First (Offline)</option>
+              <option value="best_overall">AI: Best Written Overall — by Language (Jev)</option>
+              <option value="short_punchy">AI: Short &amp; Punchy Quotes — by Language (Jev)</option>
+              <option value="detailed_stories">AI: Detailed Customer Stories — by Language (Jev)</option>
+            </select>
+          </div>
+
+          <div class="filter-group full-span">
+            <details class="ai-optional-disclosure" id="details-ai-panel">
+              <summary>Optional AI Quality Ranking &amp; Query Tester (Jev)</summary>
+              <div class="ai-panel-body">
+                <p class="helper-caption">
+                  Completely optional: small shops can read &amp; check reviews manually. When activated, Jev scores writing clarity, specificity, and warmth—scoped by language.
+                </p>
+                <div class="ai-panel-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-run-jev">
+                    Rank with Jev AI
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-open-jev-tester">
+                    Test AI Queries
+                  </button>
+                </div>
+                <div class="specialty-row">
+                  <input
+                    type="text"
+                    id="input-specialty-prompt"
+                    class="control-input"
+                    placeholder="Optional specialty boost (e.g. handmade pasta)"
+                    aria-label="Specialty boost phrase for Jev decision model"
+                  />
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-apply-specialty">Apply</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </search>
+      </div>
+
+      <!-- SELECTED & MANUALLY ORDERED REVIEWS -->
+      <div class="pane-card selected-list-card">
+        <div class="card-header-row">
+          <h2>2. Highlighted on This Page (<span id="selected-count-badge">0</span>)</h2>
+          <div class="quick-pick-btns">
+            <button type="button" class="btn btn-xs btn-secondary" id="btn-pick-top4" title="Replace selection with top 4 ranked reviews">Pick Top 4</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="btn-clear-selected">Clear</button>
+          </div>
+        </div>
+        <p class="helper-caption">Use ↑ / ↓ to reorder how reviews appear on your single-page display.</p>
+        <ul class="review-list selected-reviews-ul" id="selected-reviews-list"></ul>
+      </div>
+
+      <!-- RANKED CANDIDATE POOL -->
+      <div class="pane-card candidates-list-card">
+        <div class="card-header-row">
+          <h2>3. Matching Reviews (<span id="candidate-count-badge">0</span>)</h2>
+          <span class="helper-caption" id="source-caption">Demo Sample Dataset</span>
+        </div>
+        <ul class="review-list candidate-reviews-ul" id="candidate-reviews-list"></ul>
+      </div>
+    </section>
+
+    <!-- RIGHT PANE: TEMPLATE CONTROLS, SINGLE-PAGE PREVIEW & PDF/SVG EXPORT -->
+    <section class="right-pane" aria-labelledby="preview-heading">
+      <div class="pane-card layout-toolbar-card">
+        <div class="toolbar-top-row">
+          <h2 id="preview-heading">Single-Page Display &amp; Export</h2>
+          <div class="preview-mode-switch" role="group" aria-label="Preview sheet selector">
+            <button type="button" class="seg-btn active" id="btn-view-poster" aria-pressed="true">Main Review Page</button>
+            <button type="button" class="seg-btn" id="btn-view-qrcard" aria-pressed="false">Separate QR Card</button>
+          </div>
+        </div>
+
+        <div class="layout-controls-grid">
+          <div class="ctrl-item">
+            <label class="filter-label" for="select-template">Template</label>
+            <select id="select-template" class="control-select">
+              <option value="classic_grid">Classic Top-Header Grid</option>
+              <option value="split_sidebar">Split Sidebar Showcase</option>
+              <option value="spotlight_hero">Spotlight Hero + Grid</option>
+            </select>
+          </div>
+
+          <div class="ctrl-item">
+            <label class="filter-label" for="select-page-format">Format</label>
+            <select id="select-page-format" class="control-select">
+              <option value="a4">A4 Print (210 × 297 mm)</option>
+              <option value="letter">US Letter Print</option>
+              <option value="screen">Digital Screen (16:9 / 9:16)</option>
+            </select>
+          </div>
+
+          <div class="ctrl-item">
+            <label class="filter-label" for="select-orientation">Orientation</label>
+            <select id="select-orientation" class="control-select">
+              <option value="portrait">Portrait</option>
+              <option value="landscape">Landscape</option>
+            </select>
+          </div>
+
+          <div class="ctrl-item">
+            <label class="filter-label" for="select-header-size">Score Header Size</label>
+            <select id="select-header-size" class="control-select">
+              <option value="compact">Compact (S)</option>
+              <option value="standard">Standard (M)</option>
+              <option value="large">Large (L)</option>
+              <option value="hero">Hero Banner (XL)</option>
+            </select>
+          </div>
+
+          <div class="ctrl-item font-ctrl-span">
+            <div class="font-label-row">
+              <label class="filter-label" for="range-font-pt">Review Font Size</label>
+              <label class="inline-check">
+                <input type="checkbox" id="check-auto-fit" checked />
+                <span>Auto-Fit 1 Page</span>
+              </label>
+            </div>
+            <div class="slider-with-readout">
+              <input type="range" id="range-font-pt" min="8" max="20" step="0.5" value="11.5" />
+              <span class="font-pt-readout" id="font-pt-readout">11.5 pt</span>
+            </div>
+          </div>
+
+          <div class="ctrl-item toggles-span">
+            <label class="inline-check">
+              <input type="checkbox" id="check-show-qr" checked />
+              <span>Show QR on main page</span>
+            </label>
+            <label class="inline-check">
+              <input type="checkbox" id="check-owner-replies" />
+              <span>Include owner replies</span>
+            </label>
+            <label class="inline-check" id="wrap-google-trans">
+              <input type="checkbox" id="check-google-trans" />
+              <span>Show "Translated by Google" when available</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- LIVE SINGLE-PAGE FIT & EXPORT BAR -->
+        <div class="export-action-bar">
+          <div class="fit-status-pill ok" id="fit-status-pill">
+            <span id="fit-status-text">Fits on 1 page (Auto-Fit)</span>
+          </div>
+
+          <div class="export-buttons">
+            <button type="button" class="btn btn-primary" id="btn-export-poster-pdf">Export Page PDF</button>
+            <button type="button" class="btn btn-secondary" id="btn-export-poster-svg">Export Page SVG</button>
+            <button type="button" class="btn btn-outline" id="btn-export-qr-pdf" title="Print the 'Add your review' QR card separately">Export QR Card PDF</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-export-qr-svg" title="Export separate vector QR card as SVG">QR SVG</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 100% WYSIWYG VECTOR SVG STAGE (SCALED TO FIT VIEWPORT, NO SCROLLING ON POSTER) -->
+      <div class="preview-stage-wrapper" id="preview-stage-wrapper">
+        <div class="svg-sheet-frame" id="svg-sheet-frame" aria-label="Live single-page vector poster preview"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- TOAST BANNER -->
+  <div class="toast-banner" id="toast-banner" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button type="button" class="btn btn-xs btn-secondary" id="btn-toast-open-folder" hidden>Open Exports Folder</button>
+  </div>
+
+  <!-- MODAL 1: "?" DEMO MODE GUIDE & CONNECT REAL STORE REVIEWS -->
+  <dialog id="dialog-guide" closedby="any" aria-labelledby="dialog-guide-title">
+    <div class="modal-shell wide-modal">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow" id="guide-platform-eyebrow">Google Maps</span>
+          <h1 id="dialog-guide-title">Exit Demo Mode &amp; Load Your Real Store Reviews</h1>
+        </div>
+        <form method="dialog">
+          <button type="submit" class="icon-close-btn" aria-label="Close guide">✕</button>
+        </form>
+      </div>
+
+      <div class="modal-body">
+        <div class="callout-box">
+          <strong>Why does Demo Mode have a watermark?</strong>
+          <p>
+            Public scraping of Google Maps and Tripadvisor is restricted, and standard public map widgets only return 5 sample reviews.
+            In <strong>Demo Mode</strong>, MyBestReviews uses sample reviews with a visible watermark so you can test layouts freely.
+            As the <strong>verified business owner</strong>, connect your real reviews below to remove the watermark permanently.
+          </p>
+        </div>
+
+        <!-- GOOGLE MAPS INGESTION PANEL -->
+        <div id="guide-panel-google">
+          <div class="method-cards-grid">
+            <div class="method-card recommended-card">
+              <div class="method-badge">Recommended · Works Today in 2 Minutes</div>
+              <h2>Option A: Official Google Takeout Export (.zip or reviews.json)</h2>
+              <p>
+                Every verified Google Business Profile owner can export <strong>all</strong> of their historical reviews immediately for free—without waiting for Google Cloud API quota approval!
+              </p>
+              <ol class="steps-ol">
+                <li>Sign into <a href="https://takeout.google.com/" target="_blank" rel="noopener">takeout.google.com</a> with your business owner Google account.</li>
+                <li>Click <strong>Deselect all</strong>, then scroll down and check only <strong>Google Business Profile</strong>.</li>
+                <li>Click <strong>Next step → Create export</strong> and download the <code>.zip</code> file when ready.</li>
+                <li>Select that <code>.zip</code> file (or extracted <code>reviews.json</code>) below!</li>
+              </ol>
+
+              <div class="form-stack">
+                <label class="field-label" for="input-gtakeout-store">Store Display Name (optional override)</label>
+                <input type="text" id="input-gtakeout-store" class="control-input" placeholder="Auto-detected from Google Takeout" />
+
+                <label class="field-label" for="input-gtakeout-qr">"Write a Review" QR Link (from your Google Business Profile → Ask for reviews)</label>
+                <input type="url" id="input-gtakeout-qr" class="control-input" placeholder="https://g.page/r/YourShopCode/review" />
+
+                <label class="field-label" for="file-gtakeout">Select Google Takeout <code>.zip</code> or <code>reviews.json</code></label>
+                <input type="file" id="file-gtakeout" accept=".zip,.json,application/zip,application/json" class="control-file" />
+
+                <button type="button" class="btn btn-primary" id="btn-import-gtakeout">Import Official Google Takeout &amp; Exit Demo Mode</button>
+              </div>
+            </div>
+
+            <div class="method-card">
+              <div class="method-badge neutral">Advanced · Live Direct API Sync</div>
+              <h2>Option B: Google Business Profile OAuth 2.0 API</h2>
+              <p>
+                Connect directly to Google's <code>accounts.locations.reviews.list</code> endpoint for 1-click live refresh.
+              </p>
+              <details class="guide-accordion" name="google-api-help">
+                <summary>How to request Google Business Profile API quota approval</summary>
+                <div class="accordion-content">
+                  <ul>
+                    <li>Your Google Business Profile must be verified for <strong>60+ days</strong> and list a website.</li>
+                    <li>Create a project in <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> (new projects default to <code>0 QPM</code> quota).</li>
+                    <li>Submit Google's <em>Business Profile API Access Request</em> form with your Cloud Project Number.</li>
+                    <li>Once approved, enable <em>My Business Account Management API</em> &amp; <em>Business Information API</em>, create an <strong>OAuth 2.0 Desktop Client ID</strong>, and enter it below.</li>
+                  </ul>
+                </div>
+              </details>
+
+              <div class="form-stack">
+                <label class="field-label" for="input-goauth-cid">OAuth Desktop Client ID</label>
+                <input type="text" id="input-goauth-cid" class="control-input" placeholder="123456789-abc.apps.googleusercontent.com" />
+
+                <label class="field-label" for="input-goauth-secret">OAuth Client Secret</label>
+                <input type="password" id="input-goauth-secret" class="control-input" placeholder="GOCSPX-..." />
+
+                <button type="button" class="btn btn-secondary" id="btn-connect-goauth">Sign in with Google &amp; Sync All Reviews</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TRIPADVISOR INGESTION PANEL -->
+        <div id="guide-panel-tripadvisor" hidden>
+          <div class="method-cards-grid">
+            <div class="method-card recommended-card">
+              <div class="method-badge">Official Self-Serve API · Free Tier</div>
+              <h2>Option A: Tripadvisor Content API (Multi-Language Sync)</h2>
+              <p>
+                Tripadvisor's free official Content API grants instant keys (5,000 calls/month) and returns your live bubble rating, total review count, and up to <strong>5 official reviews per language</strong> (e.g. 5 English + 5 Italian + 5 French + 5 German + 5 Spanish).
+              </p>
+              <ol class="steps-ol">
+                <li>Create a free developer key at <a href="https://www.tripadvisor.com/developers" target="_blank" rel="noopener">tripadvisor.com/developers</a>.</li>
+                <li>Paste your API key and your shop's Tripadvisor URL (containing <code>-d1234567-</code>) below.</li>
+              </ol>
+
+              <div class="form-stack">
+                <label class="field-label" for="input-ta-key">Tripadvisor Content API Key</label>
+                <input type="password" id="input-ta-key" class="control-input" placeholder="Paste Tripadvisor API Key" />
+
+                <label class="field-label" for="input-ta-loc">Your Store's Tripadvisor URL or Numeric Location ID</label>
+                <input type="text" id="input-ta-loc" class="control-input" placeholder="https://www.tripadvisor.com/Restaurant_Review-g...-d1948273-Reviews-..." />
+
+                <button type="button" class="btn btn-primary" id="btn-sync-ta-api">Fetch Official Tripadvisor Reviews &amp; Exit Demo Mode</button>
+              </div>
+            </div>
+
+            <div class="method-card">
+              <div class="method-badge neutral">Full Historical Archive</div>
+              <h2>Option B: Import Read-Only JSON or CSV Review Archive</h2>
+              <p>
+                Because Tripadvisor's official API caps at 5 reviews per language, you can also import a larger historical JSON or CSV export from your Management Center or review archive tool. Reviews remain strictly read-only after import.
+              </p>
+
+              <div class="form-stack">
+                <label class="field-label" for="input-tafile-store">Store Display Name</label>
+                <input type="text" id="input-tafile-store" class="control-input" placeholder="e.g. Osteria Belvedere" />
+
+                <label class="field-label" for="input-tafile-qr">"Write a Review" QR Link</label>
+                <input type="url" id="input-tafile-qr" class="control-input" placeholder="https://www.tripadvisor.com/UserReviewEdit-d..." />
+
+                <label class="field-label" for="file-ta-export">Select JSON or CSV Review Export</label>
+                <input type="file" id="file-ta-export" accept=".json,.csv,application/json,text/csv" class="control-file" />
+
+                <button type="button" class="btn btn-secondary" id="btn-import-ta-file">Import Archive &amp; Exit Demo Mode</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL 2: STORE DETAILS, POSTER LABEL LANGUAGE & QR SETUP -->
+  <dialog id="dialog-store" closedby="any" aria-labelledby="dialog-store-title">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <h1 id="dialog-store-title">Store Profile &amp; QR Code Settings</h1>
+        <form method="dialog">
+          <button type="submit" class="icon-close-btn" aria-label="Close settings">✕</button>
+        </form>
+      </div>
+
+      <div class="modal-body form-stack">
+        <label class="field-label" for="input-store-name">Store Name on Poster</label>
+        <input type="text" id="input-store-name" class="control-input" autofocus />
+
+        <label class="field-label" for="input-store-subtitle">Subtitle / Category / Address Line</label>
+        <input type="text" id="input-store-subtitle" class="control-input" placeholder="e.g. Artisan Bakery · Via Roma 14" />
+
+        <label class="field-label" for="input-store-qr">Direct "Add Your Review" QR Code URL</label>
+        <input type="url" id="input-store-qr" class="control-input" placeholder="https://..." />
+        <p class="helper-caption">Encoded into both the main poster QR and the separate printable counter QR card.</p>
+
+        <label class="field-label" for="select-poster-locale">Global Poster Label Language ("Based on N reviews", QR prompt, dates)</label>
+        <select id="select-poster-locale" class="control-select">
+          <option value="en">English</option>
+          <option value="it">Italiano</option>
+          <option value="fr">Français</option>
+          <option value="de">Deutsch</option>
+          <option value="es">Español</option>
+          <option value="pt">Português</option>
+          <option value="nl">Nederlands</option>
+        </select>
+
+        <div class="mode-switch-box" id="mode-switch-box">
+          <label class="field-label" for="select-store-mode">Data Source Mode</label>
+          <select id="select-store-mode" class="control-select">
+            <option value="demo">Demo Mode (Sample reviews + watermark)</option>
+            <option value="live">Verified Live Store Reviews (No watermark)</option>
+          </select>
+        </div>
+
+        <div class="modal-footer-btns">
+          <form method="dialog">
+            <button type="submit" class="btn btn-ghost">Cancel</button>
+          </form>
+          <button type="button" class="btn btn-primary" id="btn-save-store">Save Store Settings</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL 3: ACTIVATION CODE / SINGLE OPENROUTER KEY UNLOCK -->
+  <dialog id="dialog-activation" closedby="any" aria-labelledby="dialog-activation-title">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <h1 id="dialog-activation-title">AI Review Ranking Activation</h1>
+        <form method="dialog">
+          <button type="submit" class="icon-close-btn" aria-label="Close activation dialog">✕</button>
+        </form>
+      </div>
+
+      <div class="modal-body form-stack">
+        <div class="activation-status-banner" id="activation-modal-banner"></div>
+
+        <label class="field-label" for="input-activation-code">Enter Your Family / App Activation Code</label>
+        <input
+          type="password"
+          id="input-activation-code"
+          class="control-input"
+          placeholder="e.g. NONNA-BAKERY-2026"
+          autofocus
+        />
+        <button type="button" class="btn btn-primary" id="btn-unlock-code">Activate with Code</button>
+
+        <details class="guide-accordion">
+          <summary>Or use your own personal OpenRouter API key</summary>
+          <div class="accordion-content form-stack">
+            <label class="field-label" for="input-personal-orkey">OpenRouter API Key (<code>typesafe/jev-1.14</code>)</label>
+            <input type="password" id="input-personal-orkey" class="control-input" placeholder="sk-or-v1-..." />
+            <button type="button" class="btn btn-secondary" id="btn-save-personal-key">Save Personal Key</button>
+          </div>
+        </details>
+
+        <div class="modal-footer-btns">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-open-tester-from-act">Open Query Tester</button>
+          <button type="button" class="btn btn-ghost danger-text" id="btn-clear-activation" hidden>Deactivate / Lock Key</button>
+          <form method="dialog">
+            <button type="submit" class="btn btn-ghost">Close</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL 4: INTERACTIVE JEV QUERY TESTING ENVIRONMENT -->
+  <dialog id="dialog-jev-tester" closedby="any" aria-labelledby="dialog-jev-tester-title">
+    <div class="modal-shell wide-modal">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Query Playground (Stateless · Does Not Edit Reviews)</span>
+          <h1 id="dialog-jev-tester-title">Test Language Detection &amp; All Jev Decision Queries</h1>
+        </div>
+        <form method="dialog">
+          <button type="submit" class="icon-close-btn" aria-label="Close query tester">✕</button>
+        </form>
+      </div>
+
+      <div class="modal-body form-stack">
+        <div class="tester-source-bar">
+          <div class="preview-mode-switch" role="group" aria-label="Test input source">
+            <button type="button" class="seg-btn active" id="btn-tester-mode-custom" aria-pressed="true">Paste Arbitrary Text</button>
+            <button type="button" class="seg-btn" id="btn-tester-mode-review" aria-pressed="false">Pick Existing Review</button>
+          </div>
+
+          <div class="tester-rating-wrap">
+            <label class="filter-label inline-lbl" for="select-tester-rating">Rating</label>
+            <select id="select-tester-rating" class="control-select compact-select">
+              <option value="5">5.0</option>
+              <option value="4">4.0</option>
+              <option value="3">3.0</option>
+              <option value="2">2.0</option>
+              <option value="1">1.0</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="tester-review-picker-wrap" hidden>
+          <label class="field-label" for="select-tester-review">Choose a review from this store</label>
+          <select id="select-tester-review" class="control-select"></select>
+        </div>
+
+        <div>
+          <label class="field-label" for="textarea-tester-input">Review Text to Test (paste any language or Google "(Translated by Google)" text)</label>
+          <textarea
+            id="textarea-tester-input"
+            class="control-input tester-textarea"
+            rows="4"
+            placeholder="Paste any customer review text here to test offline language detection and all Jev decision queries..."
+          ></textarea>
+        </div>
+
+        <div class="tester-offline-strip" id="tester-offline-strip">
+          <span>Offline Language Detection: <strong id="tester-lang-readout">—</strong></span>
+          <span id="tester-trans-readout" class="helper-caption"></span>
+        </div>
+
+        <div class="tester-run-row">
+          <input
+            type="text"
+            id="input-tester-specialty"
+            class="control-input"
+            placeholder="Optional Specialty Boost question (e.g. mentions handmade pasta or pistachio gelato)"
+            aria-label="Optional specialty boost question to test"
+          />
+          <button type="button" class="btn btn-primary" id="btn-tester-run">Run All Jev Queries</button>
+        </div>
+
+        <div id="tester-results-container" class="tester-results" hidden>
+          <div class="tester-presets-row" id="tester-presets-row"></div>
+          <div class="tester-queries-grid" id="tester-queries-grid"></div>
+          <details class="guide-accordion">
+            <summary>Inspect Raw System One Request &amp; OpenRouter Response JSON</summary>
+            <div class="accordion-content tester-json-grid">
+              <div>
+                <span class="filter-label">Request Payload</span>
+                <pre class="json-pre" tabindex="0"><code id="tester-raw-req"></code></pre>
+              </div>
+              <div>
+                <span class="filter-label">Raw Response</span>
+                <pre class="json-pre" tabindex="0"><code id="tester-raw-resp"></code></pre>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

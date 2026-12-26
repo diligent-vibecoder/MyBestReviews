@@ -1,0 +1,9 @@
+/target
+/src-tauri/target
+/src-tauri/gen/schemas
+/node_modules
+*.db
+*.db-shm
+*.db-wal
+*.enc
+.DS_Store

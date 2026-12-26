@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "provider": "openrouter",
+  "default_model": "typesafe/jev-1.14",
+  "slots": []
+}
