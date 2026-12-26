@@ -4,7 +4,6 @@ use chrono::{DateTime, Datelike, NaiveDate};
 pub struct PosterStrings {
     pub code: &'static str,
     pub scan_title: &'static str,
-    pub scan_sub: &'static str,
     pub translated_by_google: &'static str,
     pub owner_reply_label: &'static str,
     pub verified_badge: &'static str,
@@ -15,7 +14,6 @@ pub fn get_poster_strings(locale: &str) -> PosterStrings {
         "it" => PosterStrings {
             code: "it",
             scan_title: "Lascia una recensione",
-            scan_sub: "Inquadra il QR con il telefono",
             translated_by_google: "Tradotto da Google",
             owner_reply_label: "Risposta del proprietario",
             verified_badge: "Recensioni integrali non modificate",
@@ -23,7 +21,6 @@ pub fn get_poster_strings(locale: &str) -> PosterStrings {
         "fr" => PosterStrings {
             code: "fr",
             scan_title: "Donnez votre avis",
-            scan_sub: "Scannez avec votre téléphone",
             translated_by_google: "Traduit par Google",
             owner_reply_label: "Réponse du propriétaire",
             verified_badge: "Avis clients intégraux non modifiés",
@@ -31,7 +28,6 @@ pub fn get_poster_strings(locale: &str) -> PosterStrings {
         "de" => PosterStrings {
             code: "de",
             scan_title: "Bewerten Sie uns",
-            scan_sub: "QR-Code mit der Kamera scannen",
             translated_by_google: "Übersetzt von Google",
             owner_reply_label: "Antwort vom Inhaber",
             verified_badge: "Unveränderte Original-Kundenrezensionen",
@@ -39,7 +35,6 @@ pub fn get_poster_strings(locale: &str) -> PosterStrings {
         "es" => PosterStrings {
             code: "es",
             scan_title: "Déjanos tu reseña",
-            scan_sub: "Escanea con la cámara de tu móvil",
             translated_by_google: "Traducido por Google",
             owner_reply_label: "Respuesta del propietario",
             verified_badge: "Reseñas íntegras sin editar",
@@ -47,7 +42,6 @@ pub fn get_poster_strings(locale: &str) -> PosterStrings {
         "pt" => PosterStrings {
             code: "pt",
             scan_title: "Deixe sua avaliação",
-            scan_sub: "Aponte a câmara do telemóvel",
             translated_by_google: "Traduzido pelo Google",
             owner_reply_label: "Resposta do proprietário",
             verified_badge: "Avaliações originais na íntegra",
@@ -55,7 +49,6 @@ pub fn get_poster_strings(locale: &str) -> PosterStrings {
         "nl" => PosterStrings {
             code: "nl",
             scan_title: "Laat een review achter",
-            scan_sub: "Scan met uw telefooncamera",
             translated_by_google: "Vertaald door Google",
             owner_reply_label: "Reactie van de eigenaar",
             verified_badge: "Onbewerkte originele klantreviews",
@@ -63,7 +56,6 @@ pub fn get_poster_strings(locale: &str) -> PosterStrings {
         _ => PosterStrings {
             code: "en",
             scan_title: "Leave us a review",
-            scan_sub: "Scan with your phone camera",
             translated_by_google: "Translated by Google",
             owner_reply_label: "Response from the owner",
             verified_badge: "Authentic unedited customer reviews",

@@ -59,7 +59,7 @@ Il repository include tre workflow GitHub Actions:
 2. Esegui il commit dell'aggiornamento versione su `main`.
 3. Crea e invia il tag `v*` corrispondente:
    ```bash
-   git tag v0.2.0
+   git tag v0.3.0
    git push origin main --tags
    ```
 4. Al termine di **Build & Publish Release**, la nuova release GitHub e tutti i link di download 1-clic si aggiornano automaticamente.

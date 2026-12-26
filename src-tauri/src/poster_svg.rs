@@ -1,5 +1,6 @@
 use crate::models::{
-    LayoutFitReport, Platform, PosterRenderResult, Review, SelectionLayout, StoreProfile,
+    LayoutFitReport, Platform, PosterCardSlot, PosterCardsRegion, PosterRenderResult, Review,
+    SelectionLayout, StoreProfile,
 };
 use crate::poster_locales::{
     format_based_on_reviews, format_calendar_date, format_captured_footer, get_poster_strings,
@@ -212,6 +213,174 @@ pub fn page_dimensions_pt(page_format: &str, orientation: &str) -> (f32, f32) {
     } else {
         (short_side, long_side)
     }
+}
+
+/// Renders a tiny, crisp 3:2 pure-vector language flag at `(x, y)` with width `w` (`h = w * 2/3`).
+/// Uses 100% geometric SVG primitives (no emoji fonts) so flags render identically across Linux,
+/// Windows, macOS WebViews and `usvg` -> `svg2pdf` vector PDF exports.
+fn render_language_flag_svg(
+    svg: &mut String,
+    lang_code: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    clip_id: &str,
+) {
+    let code = lang_code.trim().to_lowercase();
+    if code.is_empty() || code == "und" {
+        return;
+    }
+
+    let scale = (w / 18.0).max(0.1);
+    let _ = write!(
+        svg,
+        r#"<g class="poster-lang-flag" data-lang="{}" transform="translate({:.2},{:.2}) scale({:.4})"><clipPath id="{}"><rect x="0" y="0" width="18" height="12" rx="2.0"/></clipPath><g clip-path="url(#{})">"#,
+        xml_escape(&code),
+        x,
+        y,
+        scale,
+        clip_id,
+        clip_id
+    );
+
+    match code.as_str() {
+        "en" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#012169"/><path d="M0,0 L18,12 M18,0 L0,12" stroke="#FFFFFF" stroke-width="2.4"/><path d="M0,0 L18,12 M18,0 L0,12" stroke="#C8102E" stroke-width="1.1"/><path d="M9,0 V12 M0,6 H18" stroke="#FFFFFF" stroke-width="3.8"/><path d="M9,0 V12 M0,6 H18" stroke="#C8102E" stroke-width="2.2"/>"##,
+            );
+        }
+        "it" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="6" height="12" fill="#009246"/><rect x="6" y="0" width="6" height="12" fill="#FFFFFF"/><rect x="12" y="0" width="6" height="12" fill="#CE2B37"/>"##,
+            );
+        }
+        "fr" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="6" height="12" fill="#002395"/><rect x="6" y="0" width="6" height="12" fill="#FFFFFF"/><rect x="12" y="0" width="6" height="12" fill="#ED2939"/>"##,
+            );
+        }
+        "de" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="4" fill="#111827"/><rect x="0" y="4" width="18" height="4" fill="#DD0000"/><rect x="0" y="8" width="18" height="4" fill="#FFCE00"/>"##,
+            );
+        }
+        "es" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#AA151B"/><rect x="0" y="3" width="18" height="6" fill="#F1BF00"/><rect x="4.2" y="4.6" width="1.8" height="2.8" rx="0.6" fill="#AA151B"/>"##,
+            );
+        }
+        "pt" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="7" height="12" fill="#006600"/><rect x="7" y="0" width="11" height="12" fill="#FF0000"/><circle cx="7" cy="6" r="2.2" fill="#FFCC00"/><circle cx="7" cy="6" r="1.1" fill="#FFFFFF"/>"##,
+            );
+        }
+        "nl" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="4" fill="#AE1C28"/><rect x="0" y="4" width="18" height="4" fill="#FFFFFF"/><rect x="0" y="8" width="18" height="4" fill="#21468B"/>"##,
+            );
+        }
+        "pl" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="6" fill="#FFFFFF"/><rect x="0" y="6" width="18" height="6" fill="#DC143C"/>"##,
+            );
+        }
+        "el" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#0D5EAF"/><path d="M0,2.67 H18 M0,5.33 H18 M0,8.0 H18 M0,10.67 H18" stroke="#FFFFFF" stroke-width="1.33"/><rect width="6.7" height="6.7" fill="#0D5EAF"/><path d="M3.35,0 V6.7 M0,3.35 H6.7" stroke="#FFFFFF" stroke-width="1.35"/>"##,
+            );
+        }
+        "ja" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#FFFFFF"/><circle cx="9" cy="6" r="3.4" fill="#BC002D"/>"##,
+            );
+        }
+        "zh" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#DE2910"/><circle cx="4.2" cy="4.0" r="1.7" fill="#FFDE00"/><circle cx="7.4" cy="1.9" r="0.6" fill="#FFDE00"/><circle cx="8.5" cy="3.4" r="0.6" fill="#FFDE00"/><circle cx="8.3" cy="5.2" r="0.6" fill="#FFDE00"/><circle cx="7.1" cy="6.5" r="0.6" fill="#FFDE00"/>"##,
+            );
+        }
+        "ko" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#FFFFFF"/><circle cx="9" cy="6" r="3.0" fill="#CD2E3A"/><path d="M6,6 A3,3 0 0,0 12,6 A1.5,1.5 0 0,1 9,6 A1.5,1.5 0 0,0 6,6 Z" fill="#0047A0"/>"##,
+            );
+        }
+        "ru" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="4" fill="#FFFFFF"/><rect x="0" y="4" width="18" height="4" fill="#0039A6"/><rect x="0" y="8" width="18" height="4" fill="#D52B1E"/>"##,
+            );
+        }
+        "ar" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#006C35"/><rect x="3.5" y="8.2" width="11" height="1.2" rx="0.6" fill="#FFFFFF"/><text x="9" y="6.8" text-anchor="middle" font-family="Inter" font-weight="700" font-size="4.8" fill="#FFFFFF">AR</text>"##,
+            );
+        }
+        "sv" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#006AA7"/><path d="M6.5,0 V12 M0,6 H18" stroke="#FECC02" stroke-width="2.4"/>"##,
+            );
+        }
+        "da" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#C8102E"/><path d="M6.5,0 V12 M0,6 H18" stroke="#FFFFFF" stroke-width="2.2"/>"##,
+            );
+        }
+        "fi" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#FFFFFF"/><path d="M6.5,0 V12 M0,6 H18" stroke="#003580" stroke-width="2.5"/>"##,
+            );
+        }
+        "no" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#BA0C2F"/><path d="M6.5,0 V12 M0,6 H18" stroke="#FFFFFF" stroke-width="3.0"/><path d="M6.5,0 V12 M0,6 H18" stroke="#00205B" stroke-width="1.5"/>"##,
+            );
+        }
+        "cs" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="6" fill="#FFFFFF"/><rect x="0" y="6" width="18" height="6" fill="#D7141A"/><polygon points="0,0 9,6 0,12" fill="#11457E"/>"##,
+            );
+        }
+        "hu" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="4" fill="#CE2939"/><rect x="0" y="4" width="18" height="4" fill="#FFFFFF"/><rect x="0" y="8" width="18" height="4" fill="#477050"/>"##,
+            );
+        }
+        "ro" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="6" height="12" fill="#002B7F"/><rect x="6" y="0" width="6" height="12" fill="#FCD116"/><rect x="12" y="0" width="6" height="12" fill="#CE1126"/>"##,
+            );
+        }
+        "tr" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#E30A17"/><circle cx="7.4" cy="6" r="3.0" fill="#FFFFFF"/><circle cx="8.3" cy="6" r="2.4" fill="#E30A17"/><circle cx="11.3" cy="6" r="1.0" fill="#FFFFFF"/>"##,
+            );
+        }
+        "uk" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="6" fill="#0057B7"/><rect x="0" y="6" width="18" height="6" fill="#FFD700"/>"##,
+            );
+        }
+        "he" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#FFFFFF"/><rect x="0" y="1.4" width="18" height="1.7" fill="#0038B8"/><rect x="0" y="8.9" width="18" height="1.7" fill="#0038B8"/><polygon points="9,3.8 11,7.2 7,7.2" fill="none" stroke="#0038B8" stroke-width="0.8"/><polygon points="9,8.2 11,4.8 7,4.8" fill="none" stroke="#0038B8" stroke-width="0.8"/>"##,
+            );
+        }
+        other => {
+            let short = other
+                .chars()
+                .take(2)
+                .collect::<String>()
+                .to_uppercase();
+            let _ = write!(
+                svg,
+                r##"<rect width="18" height="12" fill="#F1F5F9"/><text x="9" y="8.2" text-anchor="middle" font-family="Inter" font-weight="700" font-size="6.3" fill="#475569">{}</text>"##,
+                xml_escape(&short)
+            );
+        }
+    }
+
+    svg.push_str(
+        r##"</g><rect x="0.35" y="0.35" width="17.3" height="11.3" rx="1.8" fill="none" stroke="#94A3B8" stroke-width="0.7"/></g>"##,
+    );
 }
 
 /// Renders 5 Google Gold Stars or 5 Tripadvisor Emerald Rating Bubbles at `(x, y)` (top-left of row).
@@ -498,11 +667,18 @@ fn draw_review_card_svg(
     locale: &str,
     card_idx: usize,
     is_spotlight: bool,
+    show_language_flags: bool,
 ) {
     let strings = get_poster_strings(locale);
     let pad_x = (font_pt * 1.15).clamp(10.0, 20.0);
     let pad_y = (font_pt * 1.05).clamp(9.0, 18.0);
     let rx = if is_spotlight { 12.0 } else { 9.0 };
+
+    let _ = write!(
+        svg,
+        r#"<g class="poster-review-card" data-review-id="{}" data-slot-index="{}">"#,
+        card.review.id, card_idx
+    );
 
     // Subtle offset card shadow + crisp bordered card
     let _ = write!(
@@ -552,7 +728,7 @@ fn draw_review_card_svg(
     );
     cy += font_pt * 1.25;
 
-    // Row 2: Rating Stars or Bubbles
+    // Row 2: Rating Stars or Bubbles (left) + Tiny Vector Language Flag (right)
     let icon_sz = (font_pt * 1.08).clamp(9.0, 17.0);
     render_rating_icons_svg(
         svg,
@@ -563,6 +739,20 @@ fn draw_review_card_svg(
         card.review.rating,
         &format!("rc{}", card_idx),
     );
+    if show_language_flags && card.review.detected_lang != "und" {
+        let flag_w = (font_pt * 1.12).clamp(10.0, 15.0);
+        let flag_h = flag_w * (12.0 / 18.0);
+        let flag_x = x + w - pad_x - flag_w;
+        let flag_y = cy + 1.0 + (icon_sz - flag_h) * 0.5;
+        render_language_flag_svg(
+            svg,
+            &card.review.detected_lang,
+            flag_x,
+            flag_y,
+            flag_w,
+            &format!("flg_c{}", card_idx),
+        );
+    }
     cy += font_pt * 1.30 + font_pt * 0.55;
 
     // Row 3: Full Verbatim Review Lines (NEVER truncated!)
@@ -644,6 +834,8 @@ fn draw_review_card_svg(
             ry += rep_line_h;
         }
     }
+
+    svg.push_str("</g>");
 }
 
 struct PlacedCard<'a> {
@@ -678,6 +870,9 @@ struct CompactSidebarMetrics {
     inline_stars: bool,
     num_w: f32,
     score_box_h: f32,
+    show_qr: bool,
+    scan_pt: f32,
+    qr_sz: f32,
     total_h: f32,
 }
 
@@ -687,6 +882,7 @@ fn measure_compact_sidebar_card(
     locale: &str,
     card_w: f32,
     h_scale: f32,
+    show_qr: bool,
 ) -> CompactSidebarMetrics {
     let pad = 13.0f32;
     let inner_w = (card_w - 2.0 * pad).max(90.0);
@@ -730,7 +926,22 @@ fn measure_compact_sidebar_card(
     if !sub_lines.is_empty() {
         total_h += 2.5 + (sub_lines.len() as f32) * (sub_pt * 1.28);
     }
-    total_h += 9.0 + score_box_h + 12.0;
+    total_h += 9.0 + score_box_h;
+
+    let (scan_pt, qr_sz) = if show_qr {
+        let strings = get_poster_strings(locale);
+        let mut s_pt = (9.2 * h_scale).clamp(8.0, 11.0);
+        let s_w = measure_text_width_pt(strings.scan_title, FontWeight::Bold, s_pt);
+        if s_w > inner_w {
+            s_pt = (s_pt * (inner_w / s_w)).max(7.2);
+        }
+        let q_sz = (inner_w * 0.62).clamp(64.0, 112.0);
+        total_h += 12.0 + s_pt + 5.5 + q_sz + 13.0;
+        (s_pt, q_sz)
+    } else {
+        total_h += 12.0;
+        (0.0, 0.0)
+    };
 
     CompactSidebarMetrics {
         pad,
@@ -748,6 +959,9 @@ fn measure_compact_sidebar_card(
         inline_stars,
         num_w,
         score_box_h,
+        show_qr,
+        scan_pt,
+        qr_sz,
         total_h,
     }
 }
@@ -763,8 +977,9 @@ fn draw_compact_sidebar_card_svg(
     y: f32,
     card_w: f32,
     h_scale: f32,
+    show_qr: bool,
 ) -> f32 {
-    let m = measure_compact_sidebar_card(profile, platform, locale, card_w, h_scale);
+    let m = measure_compact_sidebar_card(profile, platform, locale, card_w, h_scale, show_qr);
 
     // Subtle shadow + crisp branded store card
     let _ = write!(
@@ -881,6 +1096,30 @@ fn draw_compact_sidebar_card_svg(
         by += m.based_pt * 1.28;
     }
 
+    if m.show_qr {
+        let strings = get_poster_strings(locale);
+        let qr_section_y = cy + m.score_box_h + 12.0;
+        let _ = write!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+            x + card_w * 0.5,
+            qr_section_y + m.scan_pt * 0.85,
+            m.scan_pt,
+            theme.ink,
+            xml_escape(strings.scan_title)
+        );
+        let qr_x = x + (card_w - m.qr_sz) * 0.5;
+        let qr_y = qr_section_y + m.scan_pt + 5.5;
+        render_vector_qr_svg(
+            svg,
+            &profile.review_qr_url,
+            qr_x,
+            qr_y,
+            m.qr_sz,
+            theme.ink,
+        );
+    }
+
     m.total_h
 }
 
@@ -993,8 +1232,7 @@ fn solve_best_grid<'a>(
     area_width_pt: f32,
     avail_height_pt: f32,
     is_landscape: bool,
-    is_sidebar_with_qr: bool,
-    embed_store_card: Option<(&StoreProfile, Platform, f32)>,
+    embed_store_card: Option<(&StoreProfile, Platform, f32, bool)>,
     spotlight_first: bool,
     layout: &SelectionLayout,
     locale: &str,
@@ -1013,14 +1251,6 @@ fn solve_best_grid<'a>(
         }
     } else if n <= 1 {
         1
-    } else if is_sidebar_with_qr {
-        if is_landscape {
-            if n >= 6 { 3 } else if n >= 3 { 2 } else { 1 }
-        } else if n >= 4 {
-            2
-        } else {
-            1
-        }
     } else if is_landscape {
         if n >= 8 { 4 } else if n >= 5 { 3 } else { 2 }
     } else if n >= 6 {
@@ -1037,10 +1267,10 @@ fn solve_best_grid<'a>(
     let candidate_cols: Vec<usize> = (min_cols..=max_cols.max(min_cols)).collect();
 
     let embedded_h_for = |cols: usize, gap: f32| -> f32 {
-        if let Some((profile, platform, h_scale)) = embed_store_card {
+        if let Some((profile, platform, h_scale, show_qr)) = embed_store_card {
             let eff_cols = cols.min(n + 1).max(1);
             let col_w = (area_width_pt - ((eff_cols - 1) as f32) * gap) / (eff_cols as f32);
-            measure_compact_sidebar_card(profile, platform, locale, col_w, h_scale).total_h
+            measure_compact_sidebar_card(profile, platform, locale, col_w, h_scale, show_qr).total_h
         } else {
             0.0
         }
@@ -1297,161 +1527,11 @@ pub fn render_poster_and_qr_svgs(
     let template = layout.template.trim().to_lowercase();
     let is_sidebar = template == "split_sidebar";
     let is_spotlight = template == "spotlight_hero";
-    let embed_sidebar_card = is_sidebar && !layout.show_qr_on_main;
+    let embed_sidebar_card = is_sidebar;
 
-    let (cards_x, cards_y, cards_w, cards_avail_h) = if is_sidebar && layout.show_qr_on_main {
-        // Full-height left sidebar with Store Info + QR code at bottom, + Right review grid
-        let sidebar_frac = (0.285 * (0.85 + 0.15 * h_scale)).clamp(0.24, 0.36);
-        let sidebar_w = ((page_w - 2.0 * margin) * sidebar_frac).clamp(155.0, 275.0);
-        let content_h = page_h - 2.0 * margin - footer_h;
-
-        let sx = margin;
-        let sy = margin;
-        let _ = write!(
-            svg,
-            r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="14" fill="{}" stroke="{}" stroke-width="1.3"/>"#,
-            sx, sy, sidebar_w, content_h, theme.header_bg, theme.header_border
-        );
-        // Top accent stripe inside sidebar
-        let _ = write!(
-            svg,
-            r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="6" rx="3" fill="{}"/>"#,
-            sx + 16.0,
-            sy + 14.0,
-            sidebar_w - 32.0,
-            theme.accent
-        );
-
-        let inner_pad = 16.0f32;
-        let inner_w = sidebar_w - 2.0 * inner_pad;
-        let mut cy = sy + 30.0;
-
-        let pill_h = render_platform_pill_svg(&mut svg, &theme, sx + inner_pad, cy, 9.5);
-        cy += pill_h + 14.0;
-
-        let title_pt = (16.5 * h_scale).clamp(13.5, 22.0);
-        let title_lines = wrap_text_lines(&profile.store_name, inner_w, FontWeight::Bold, title_pt);
-        for tl in &title_lines {
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-                sx + inner_pad,
-                cy + title_pt * 0.85,
-                title_pt,
-                theme.ink,
-                xml_escape(tl)
-            );
-            cy += title_pt * 1.25;
-        }
-
-        if !profile.store_subtitle.trim().is_empty() {
-            cy += 3.0;
-            let sub_pt = 9.5f32;
-            let sub_lines = wrap_text_lines(&profile.store_subtitle, inner_w, FontWeight::Regular, sub_pt);
-            for sl in sub_lines.iter().take(2) {
-                let _ = write!(
-                    svg,
-                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
-                    sx + inner_pad,
-                    cy + sub_pt * 0.85,
-                    sub_pt,
-                    theme.ink_muted,
-                    xml_escape(sl)
-                );
-                cy += sub_pt * 1.32;
-            }
-        }
-
-        // Overall Score Box
-        cy += 14.0;
-        let score_box_h = (82.0 * h_scale).clamp(68.0, 108.0);
-        let _ = write!(
-            svg,
-            r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="10" fill="{}"/>"#,
-            sx + inner_pad,
-            cy,
-            inner_w,
-            score_box_h,
-            theme.accent_soft
-        );
-        let big_num_pt = (30.0 * h_scale).clamp(24.0, 40.0);
-        let _ = write!(
-            svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
-            sx + inner_pad + 12.0,
-            cy + 12.0 + big_num_pt * 0.82,
-            big_num_pt,
-            theme.ink,
-            profile.overall_rating
-        );
-        let icon_sz = (14.5 * h_scale).clamp(12.0, 18.0);
-        render_rating_icons_svg(
-            &mut svg,
-            &theme,
-            sx + inner_pad + 12.0,
-            cy + 15.0 + big_num_pt,
-            icon_sz,
-            profile.overall_rating,
-            "hdr_sb",
-        );
-        cy += score_box_h + 8.0;
-
-        let based_str = format_based_on_reviews(profile.total_review_count, platform, locale);
-        let based_lines = wrap_text_lines(&based_str, inner_w, FontWeight::SemiBold, 9.0);
-        for bl in &based_lines {
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="600" font-size="9.0" fill="{}">{}</text>"#,
-                sx + inner_pad,
-                cy + 8.5,
-                theme.ink_muted,
-                xml_escape(bl)
-            );
-            cy += 12.5;
-        }
-
-        // QR anchored at bottom of sidebar
-        let rem_h = (sy + content_h - 14.0) - (cy + 12.0);
-        let qr_sz = inner_w.min(rem_h - 34.0).clamp(64.0, 132.0);
-        if rem_h >= 92.0 {
-            let qr_block_y = sy + content_h - 14.0 - qr_sz - 30.0;
-            let qr_x = sx + (sidebar_w - qr_sz) * 0.5;
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="10.0" fill="{}">{}</text>"#,
-                sx + sidebar_w * 0.5,
-                qr_block_y + 10.0,
-                theme.ink,
-                xml_escape(strings.scan_title)
-            );
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="400" font-size="8.0" fill="{}">{}</text>"#,
-                sx + sidebar_w * 0.5,
-                qr_block_y + 21.5,
-                theme.ink_faint,
-                xml_escape(strings.scan_sub)
-            );
-            render_vector_qr_svg(
-                &mut svg,
-                &profile.review_qr_url,
-                qr_x,
-                qr_block_y + 27.0,
-                qr_sz,
-                theme.ink,
-            );
-        }
-
-        let gap_main = 16.0f32;
-        (
-            sx + sidebar_w + gap_main,
-            sy,
-            page_w - 2.0 * margin - sidebar_w - gap_main,
-            content_h,
-        )
-    } else if embed_sidebar_card {
-        // Split Sidebar WITHOUT QR: Store Info becomes a compact card embedded at top-left of the full-width
-        // review grid so reviews fill both the right columns AND the reclaimed space underneath!
+    let (cards_x, cards_y, cards_w, cards_avail_h) = if embed_sidebar_card {
+        // Split Sidebar: Store Info (+ optional QR) is an adaptive card embedded at top-left of the
+        // full-width review grid so it takes only the space it needs and reviews flow beside & underneath!
         let content_h = page_h - 2.0 * margin - footer_h;
         (margin, margin, page_w - 2.0 * margin, content_h)
     } else if !layout.show_qr_on_main {
@@ -1658,21 +1738,26 @@ pub fn render_poster_and_qr_svgs(
 
         if !is_landscape {
             // Portrait Top Header: Stacked Left Column (Full-width Store Title + Inline Score Bar below) + Compact Right QR Column
+            let scan_pt = 8.4f32;
+            let scan_w = measure_text_width_pt(strings.scan_title, FontWeight::Bold, scan_pt);
             let qr_sz = (hdr_h - 36.0).clamp(52.0, 96.0);
-            let col_w = qr_sz.max(88.0) + 18.0;
+            let col_w = qr_sz.max(scan_w).max(88.0) + 16.0;
             let col_cx = hx + hdr_w - 10.0 - col_w * 0.5;
-            let qx = col_cx - qr_sz * 0.5;
-            let qy = hy + 10.0;
-            render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qy, qr_sz, theme.ink);
-
+            let label_qr_gap = 4.5f32;
+            let stack_h = scan_pt + label_qr_gap + qr_sz;
+            let stack_top = hy + (hdr_h - stack_h) * 0.5;
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="8.4" fill="{}">{}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
                 col_cx,
-                qy + qr_sz + 12.0,
+                stack_top + scan_pt * 0.85,
+                scan_pt,
                 theme.ink,
                 xml_escape(strings.scan_title)
             );
+            let qx = col_cx - qr_sz * 0.5;
+            let qy = stack_top + scan_pt + label_qr_gap;
+            render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qy, qr_sz, theme.ink);
             let qr_reserved_w = col_w + 14.0;
 
             let lx = hx + 26.0;
@@ -1763,31 +1848,30 @@ pub fn render_poster_and_qr_svgs(
                 xml_escape(&based_str)
             );
         } else {
-            // Landscape Top Header: Spacious 3-Column Single Row (Store Title | Score Pill | QR)
-            let qr_sz = (hdr_h - 22.0).clamp(54.0, 114.0);
-            let qx = hx + hdr_w - 16.0 - qr_sz;
-            let qy = hy + (hdr_h - qr_sz) * 0.5;
-            render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qy, qr_sz, theme.ink);
+            // Landscape Top Header: Spacious 3-Column Single Row (Store Title | Score Pill | Stacked QR Unit)
+            let scan_pt = (8.4 * h_scale).clamp(7.6, 10.5);
+            let scan_w = measure_text_width_pt(strings.scan_title, FontWeight::Bold, scan_pt);
+            let label_qr_gap = 4.5f32;
+            let qr_sz = (hdr_h - scan_pt - label_qr_gap - 16.0).clamp(50.0, 106.0);
+            let qr_col_w = qr_sz.max(scan_w) + 12.0;
+            let qr_col_cx = hx + hdr_w - 12.0 - qr_col_w * 0.5;
+            let stack_h = scan_pt + label_qr_gap + qr_sz;
+            let stack_top = hy + (hdr_h - stack_h) * 0.5;
 
-            let label_x = qx - 10.0;
-            let mid_y = hy + hdr_h * 0.5;
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" text-anchor="end" font-family="Inter" font-weight="700" font-size="10.0" fill="{}">{}</text>"#,
-                label_x,
-                mid_y - 2.0,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                qr_col_cx,
+                stack_top + scan_pt * 0.85,
+                scan_pt,
                 theme.ink,
                 xml_escape(strings.scan_title)
             );
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" text-anchor="end" font-family="Inter" font-weight="400" font-size="8.0" fill="{}">{}</text>"#,
-                label_x,
-                mid_y + 10.5,
-                theme.ink_faint,
-                xml_escape(strings.scan_sub)
-            );
-            let qr_reserved_w = qr_sz + 132.0;
+            let qx = qr_col_cx - qr_sz * 0.5;
+            let qy = stack_top + scan_pt + label_qr_gap;
+            render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qy, qr_sz, theme.ink);
+
+            let qr_reserved_w = 12.0 + qr_col_w + 16.0;
 
             let score_num_pt = (26.0 * h_scale).clamp(20.0, 36.0);
             let icon_sz = (13.8 * h_scale).clamp(11.0, 18.0);
@@ -1795,7 +1879,8 @@ pub fn render_poster_and_qr_svgs(
             let based_pt = (8.3 * h_scale).clamp(7.5, 10.0);
             let based_w = measure_text_width_pt(&based_str, FontWeight::SemiBold, based_pt);
             let score_block_w = score_num_pt * 1.65 + stars_w.max(based_w) + 28.0;
-            let left_text_max_w = (hdr_w - 34.0 - qr_reserved_w - score_block_w - 16.0).max(180.0);
+
+            let left_text_max_w = (hdr_w - 34.0 - qr_reserved_w - score_block_w - 16.0).max(160.0);
 
             let lx = hx + 28.0;
             let mut ly = hy + (12.0 * h_scale).clamp(9.0, 16.0);
@@ -1887,9 +1972,8 @@ pub fn render_poster_and_qr_svgs(
         cards_w,
         cards_avail_h,
         is_landscape,
-        is_sidebar && layout.show_qr_on_main,
         if embed_sidebar_card {
-            Some((profile, platform, h_scale))
+            Some((profile, platform, h_scale, layout.show_qr_on_main))
         } else {
             None
         },
@@ -1910,10 +1994,25 @@ pub fn render_poster_and_qr_svgs(
     );
     svg.push_str(r#"<g clip-path="url(#cards_area_clip)">"#);
 
+    let mut card_slots: Vec<PosterCardSlot> = Vec::with_capacity(selected_reviews.len());
+    let cards_region: PosterCardsRegion;
+
     if selected_reviews.is_empty() {
+        let empty_gap = 12.0f32;
+        let empty_cols = if embed_sidebar_card && cards_w >= 310.0 {
+            2
+        } else {
+            1
+        };
+        let empty_col_w = if empty_cols == 2 {
+            (cards_w - empty_gap) * 0.5
+        } else {
+            cards_w
+        };
+        let mut emb_h = 0.0f32;
         if embed_sidebar_card {
             let store_card_w = (cards_w * 0.36).clamp(160.0, 260.0);
-            let _ = draw_compact_sidebar_card_svg(
+            emb_h = draw_compact_sidebar_card_svg(
                 &mut svg,
                 &theme,
                 profile,
@@ -1923,12 +2022,13 @@ pub fn render_poster_and_qr_svgs(
                 cards_y,
                 store_card_w,
                 h_scale,
+                layout.show_qr_on_main,
             );
             let empty_x = cards_x + store_card_w + 14.0;
             let empty_w = (cards_w - store_card_w - 14.0).max(120.0);
             let _ = write!(
                 svg,
-                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="12" fill="{}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="600" font-size="12" fill="{}">Select reviews on the left.</text>"#,
+                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="12" fill="{}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="600" font-size="12" fill="{}">Select or drag reviews on the left.</text>"#,
                 empty_x,
                 cards_y,
                 empty_w,
@@ -1942,7 +2042,7 @@ pub fn render_poster_and_qr_svgs(
         } else {
             let _ = write!(
                 svg,
-                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="12" fill="{}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="600" font-size="13" fill="{}">Select one or more reviews on the left to display them on this poster.</text>"#,
+                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="12" fill="{}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="600" font-size="13" fill="{}">Select or drag reviews from the left to place them on this poster.</text>"#,
                 cards_x,
                 cards_y,
                 cards_w,
@@ -1954,6 +2054,17 @@ pub fn render_poster_and_qr_svgs(
                 theme.ink_faint
             );
         }
+        cards_region = PosterCardsRegion {
+            x_pt: cards_x,
+            y_pt: cards_y,
+            width_pt: cards_w,
+            avail_height_pt: cards_avail_h,
+            gap_pt: empty_gap,
+            column_width_pt: empty_col_w,
+            columns: empty_cols,
+            spotlight_first: is_spotlight,
+            embedded_store_card_h_pt: emb_h,
+        };
     } else {
         let gap = (attempt.font_pt * 0.92).clamp(7.5, 15.0);
         let col_w = if attempt.columns <= 1 {
@@ -1973,6 +2084,7 @@ pub fn render_poster_and_qr_svgs(
                 cards_y,
                 col_w,
                 h_scale,
+                layout.show_qr_on_main,
             );
         }
 
@@ -1988,6 +2100,16 @@ pub fn render_poster_and_qr_svgs(
             } else {
                 attempt.font_pt
             };
+            card_slots.push(PosterCardSlot {
+                review_id: placed.card.review.id,
+                index: idx,
+                col: placed.col,
+                x_pt: cx,
+                y_pt: cy,
+                width_pt: placed.width,
+                height_pt: placed.card.card_height_pt,
+                is_spotlight: placed.is_spotlight,
+            });
             draw_review_card_svg(
                 &mut svg,
                 &theme,
@@ -1999,8 +2121,21 @@ pub fn render_poster_and_qr_svgs(
                 locale,
                 idx,
                 placed.is_spotlight,
+                layout.show_language_flags,
             );
         }
+
+        cards_region = PosterCardsRegion {
+            x_pt: cards_x,
+            y_pt: cards_y,
+            width_pt: cards_w,
+            avail_height_pt: cards_avail_h,
+            gap_pt: gap,
+            column_width_pt: col_w,
+            columns: attempt.columns,
+            spotlight_first: is_spotlight,
+            embedded_store_card_h_pt: attempt.embedded_store_card_h,
+        };
     }
     svg.push_str("</g>");
 
@@ -2065,6 +2200,8 @@ pub fn render_poster_and_qr_svgs(
             is_demo_watermarked: is_demo,
             warning_message,
         },
+        cards_region,
+        card_slots,
     })
 }
 
@@ -2156,7 +2293,7 @@ pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, S
     let qr_sz = 176.0f32;
     let qx = (w - qr_sz) * 0.5;
     render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, cy, qr_sz, theme.ink);
-    cy += qr_sz + 22.0;
+    cy += qr_sz + 26.0;
 
     // Call to Action
     let _ = write!(
@@ -2166,14 +2303,6 @@ pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, S
         cy,
         theme.accent,
         xml_escape(strings.scan_title)
-    );
-    let _ = write!(
-        svg,
-        r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="400" font-size="10.0" fill="{}">{}</text>"#,
-        w * 0.5,
-        cy + 16.5,
-        theme.ink_muted,
-        xml_escape(strings.scan_sub)
     );
 
     if is_demo {

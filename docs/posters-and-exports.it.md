@@ -8,7 +8,7 @@ MyBestReviews è progettato intorno a un flusso su pagina singola da vetrina: og
 
 Nel pannello sinistro (**1. Sfoglia e filtra recensioni**), tutti i filtri funzionano **100% offline**:
 
-- **Lingue rilevate automaticamente**: Le recensioni vengono etichettate localmente con un motore ibrido lessicale + trigrammi. Clicca una pillola lingua (es. `Italiano`, `English`, `Français`) per filtrare una sola lingua, oppure `Tutte / Miste` per vederle tutte insieme.
+- **Lingue rilevate automaticamente e bandierine**: Le recensioni vengono etichettate localmente con un motore ibrido lessicale + trigrammi, mostrando una piccola bandierina vettoriale sia nell'elenco a sinistra sia sul foglio del poster. Clicca una pillola lingua (es. `Italiano`, `English`, `Français`) per filtrare una sola lingua, oppure `Tutte / Miste` per vederle tutte insieme. Le recensioni lunghe appaiono compatte a 3 righe nella colonna sinistra e si espandono con un clic, restando sempre integrali sul poster.
 - **Riclassificare recensioni brevi**: Se un'esclamazione di una sola parola come *"Top!"* o *"Super!"* viene etichettata come `Breve/Tutte`, puoi correggere il suo tag lingua tramite il piccolo menu a tendina sulla scheda. È l'unico metadato modificabile — il testo originale resta intatto.
 - **Punteggio minimo e periodo**: Filtra per `Solo 5.0`, `4.0+`, `3.0+` o `1.0+`, e restringi per `Tutto il periodo`, `Ultimi 30 giorni`, `Ultimi 6 mesi`, `Ultimi 12 mesi` o un intervallo di date personalizzato.
 - **Ordine**: Ordina offline per **Più recenti prima** o **Voto più alto prima**, oppure scegli un preset AI opzionale se hai attivato l'Assistente AI.
@@ -23,7 +23,7 @@ Usa la barra delle schede sotto l'intestazione per mantenere più bacheche indip
 - *Main Display (English)* — A4 Verticale, recensioni inglesi a 5 stelle
 - *Schermo Banco (16:9)* — Schermo digitale Orizzontale, Hero in evidenza
 
-Ogni scheda memorizza autonomamente **filtri**, **recensioni selezionate con ordine manuale esatto** (`↑` / `↓`) e **impostazioni di layout**. Usa **+ Nuova selezione**, **Duplica**, **Rinomina** ed **Elimina** per gestire le bacheche.
+Ogni scheda memorizza autonomamente **filtri**, **recensioni selezionate con ordine manuale esatto** (trascinamento drag-and-drop direttamente sul foglio di anteprima, dalla colonna sinistra al foglio, fuori dal foglio per rimuovere, oppure tramite `↑` / `↓`) e **impostazioni di layout**. Usa **+ Nuova selezione**, **Duplica**, **Rinomina** ed **Elimina** per gestire le bacheche.
 
 ---
 
@@ -38,7 +38,7 @@ Nel pannello destro (**Anteprima pagina singola ed esportazione**):
 | **Orientamento** | Verticale · Orizzontale |
 | **Altezza intestazione voto** | Compatta (S) · Standard (M) · Grande (L) · Banner Hero (XL) |
 | **Dimensione testo recensioni** | **Adatta a 1 pagina** (consigliato) oppure cursore manuale `8–20 pt` con avviso di overflow in tempo reale |
-| **Opzioni** | Mostra QR nella pagina principale · Includi risposte del proprietario · Mostra "Tradotto da Google" (Google Maps) |
+| **Opzioni** | Mostra QR nella pagina principale · Mostra bandierine lingua · Includi risposte del proprietario · Mostra "Tradotto da Google" (Google Maps) |
 
 !!! note "Protezione anti-taglio (Overflow)"
     Con **Adatta a 1 pagina** attivo, il motore di layout calcola gli a-capo esatti usando le metriche del font TrueType Inter integrato e sceglie automaticamente la dimensione carattere più leggibile e il numero di colonne adatti a stare in una singola pagina senza tagli. Se passi alla regolazione manuale e superi l'altezza del foglio, un avviso giallo ti segnala i punti in eccesso prima dell'esportazione.

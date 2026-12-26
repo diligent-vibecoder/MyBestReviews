@@ -448,6 +448,9 @@ body {
 }
 
 .lang-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: 1px solid var(--border);
   background: var(--bg-subtle);
   color: var(--text-muted);
@@ -457,6 +460,32 @@ body {
   padding: 4px 10px;
   border-radius: 999px;
   cursor: pointer;
+}
+
+.lang-flag-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.lang-flag-svg {
+  display: block;
+  border-radius: 2px;
+}
+
+.header-right-cluster,
+.quick-pick-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.section-collapse-btn {
+  min-width: 24px;
+  padding: 2px 6px;
+  font-size: 0.82rem;
+  line-height: 1;
 }
 
 .lang-pill[aria-pressed="true"] {
@@ -526,12 +555,24 @@ body {
   border-radius: var(--radius-md);
   padding: 9px 11px;
   background: var(--bg-subtle);
+  transition: border-color 0.12s ease, opacity 0.12s ease;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.review-item * {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .review-item.is-selected {
   background: #ffffff;
   border-color: var(--primary-border);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+}
+
+.review-item.is-drag-source {
+  opacity: 0.42;
 }
 
 .rev-top-row {
@@ -542,13 +583,87 @@ body {
   margin-bottom: 4px;
 }
 
-.rev-check-label {
+.rev-author-cluster {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  min-width: 0;
+  cursor: grab;
+}
+
+.drag-grip {
+  color: var(--text-faint);
+  font-size: 0.92rem;
+  line-height: 1;
+  cursor: grab;
+  user-select: none;
+  padding: 1px 2px;
+  border-radius: 3px;
+}
+
+.review-item:hover .drag-grip {
+  color: var(--primary);
+}
+
+.order-num-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-contrast);
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.rev-author-name {
   font-weight: 700;
   font-size: 0.84rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select-order-pill {
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
   cursor: pointer;
+  line-height: 1.35;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.select-order-pill:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.select-order-pill.is-picked {
+  background: var(--primary);
+  color: var(--primary-contrast);
+  border-color: var(--primary);
+}
+
+.select-order-pill.is-picked:hover {
+  background: var(--primary-hover);
+  color: var(--primary-contrast);
+}
+
+.move-first-btn {
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.remove-rev-btn:hover {
+  color: #b91c1c;
+  background: #fef2f2;
 }
 
 .rev-meta-row {
@@ -581,13 +696,34 @@ body {
   border-radius: 999px;
 }
 
-.lang-tag-select {
-  font-size: 0.72rem;
-  padding: 1px 5px;
+.lang-tag-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 3px 1px 5px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 5px;
   background: #ffffff;
+}
+
+.lang-tag-select {
+  font-family: inherit;
+  font-size: 0.71rem;
+  font-weight: 600;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
   color: var(--text-muted);
+  cursor: pointer;
+}
+
+.lang-tag-select:focus-visible {
+  outline: 2px solid var(--primary);
+  border-radius: 3px;
+}
+
+.rev-body-wrap.is-expandable {
+  cursor: pointer;
 }
 
 .rev-verbatim-text {
@@ -597,12 +733,66 @@ body {
   white-space: pre-line;
 }
 
+.rev-verbatim-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
 .rev-sub-note {
   margin: 5px 0 0;
   font-size: 0.74rem;
   color: var(--text-faint);
   border-left: 2px solid var(--primary-border);
   padding-left: 7px;
+}
+
+.rev-sub-note.is-clamped-sub {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+}
+
+.rev-expand-btn {
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rev-expand-btn:hover {
+  text-decoration: underline;
+}
+
+.lang-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.selected-empty-drop-hint {
+  padding: 8px 10px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+.left-drop-slot-frame {
+  height: 42px;
+  border: 2px dashed var(--primary);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  opacity: 0.75;
+  list-style: none;
 }
 
 .reorder-btns {
@@ -748,14 +938,182 @@ body {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.svg-sheet-frame svg {
-  display: block;
+.svg-sheet-frame * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sheet-canvas-box {
+  position: relative;
   flex: none;
+}
+
+.sheet-svg-mount {
+  width: 100%;
+  height: 100%;
+}
+
+.sheet-svg-mount svg {
+  display: block;
+  width: 100%;
+  height: 100%;
   border-radius: 4px;
   box-shadow: var(--shadow-sheet);
   background: #ffffff;
+}
+
+.sheet-svg-mount .is-drag-source-svg {
+  opacity: 0.34;
+}
+
+.poster-interactive-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sheet-card-hitbox {
+  position: absolute;
+  border-radius: 6px;
+  pointer-events: auto;
+  cursor: grab;
+  border: 1.5px solid transparent;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.sheet-card-hitbox:hover {
+  border-color: var(--primary);
+  background: rgba(26, 115, 232, 0.03);
+}
+:root[data-platform="tripadvisor"] .sheet-card-hitbox:hover {
+  background: rgba(0, 170, 108, 0.04);
+}
+
+.sheet-card-hover-bar {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.sheet-card-hitbox:hover .sheet-card-hover-bar,
+.sheet-card-hitbox:focus-within .sheet-card-hover-bar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+body.is-dragging-review .sheet-card-hover-bar {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.sheet-slot-chip {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-contrast);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+.sheet-remove-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.sheet-remove-btn:hover {
+  background: #fef2f2;
+  border-color: #ef4444;
+}
+
+/* Lightweight Resource-Efficient Empty Drag & Drop Frames */
+body.is-dragging-review,
+body.is-dragging-review * {
+  user-select: none !important;
+  cursor: grabbing !important;
+}
+
+.drag-ghost-frame {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 120;
+  pointer-events: none;
+  will-change: transform;
+  border: 2px solid var(--primary);
+  border-radius: 7px;
+  background: rgba(26, 115, 232, 0.08);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+}
+:root[data-platform="tripadvisor"] .drag-ghost-frame {
+  background: rgba(0, 170, 108, 0.09);
+}
+
+.drag-ghost-frame.is-removing {
+  border: 2px dashed #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.drag-remove-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.drop-slot-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  pointer-events: none;
+  will-change: transform;
+  border: 2.5px dashed var(--primary);
+  border-radius: 8px;
+  background: rgba(26, 115, 232, 0.11);
+}
+:root[data-platform="tripadvisor"] .drop-slot-highlight {
+  background: rgba(0, 170, 108, 0.12);
+}
+
+.drop-slot-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-contrast);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
 }
 
 /* Buttons */

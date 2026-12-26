@@ -1903,8 +1903,8 @@ mod tests {
             }
         }
 
-        // 3. In split_sidebar, disabling QR lets reviews flow into the reclaimed column area,
-        //    so 8 reviews fit cleanly at a noticeably larger font size than with the full sidebar.
+        // 3. In split_sidebar, the store card (+ optional QR) adapts to its content instead of taking
+        //    a full-height column, so reviews flow beside and underneath it in both portrait & landscape.
         for orient in ["portrait", "landscape"] {
             let with_qr = dispatch_api_request(
                 &state,
@@ -1952,7 +1952,10 @@ mod tests {
             .await
             .unwrap();
 
+            assert_eq!(with_qr["render"]["fit_report"]["fits_on_single_page"], true);
             assert_eq!(without_qr["render"]["fit_report"]["fits_on_single_page"], true);
+            assert!(with_qr["render"]["main_poster_svg"].as_str().unwrap().contains("Leave us a review"));
+            assert!(!without_qr["render"]["main_poster_svg"].as_str().unwrap().contains("Leave us a review"));
             let font_with = with_qr["render"]["fit_report"]["effective_font_pt"]
                 .as_f64()
                 .unwrap();
@@ -1960,13 +1963,117 @@ mod tests {
                 .as_f64()
                 .unwrap();
             assert!(
-                font_without > font_with,
-                "Expected split_sidebar without QR to fit 8 reviews at larger font in {}: with={} without={}",
+                font_with >= 10.5 && font_without >= 10.5,
+                "Expected adaptive split_sidebar to fit 8 reviews comfortably in {}: with={} without={}",
                 orient,
                 font_with,
                 font_without
             );
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_language_flags_and_card_slot_geometry_and_pdf() {
+        let dir = temp_test_dir("flags_and_slots");
+        let state = AppState::new(Some(dir.clone()), true).unwrap();
+
+        let all_demo = state
+            .db
+            .list_reviews_raw(Platform::GoogleMaps, true)
+            .unwrap();
+        let en_id = all_demo.iter().find(|r| r.detected_lang == "en" && r.rating >= 5.0).unwrap().id;
+        let it_id = all_demo.iter().find(|r| r.detected_lang == "it" && r.rating >= 5.0).unwrap().id;
+        let fr_id = all_demo.iter().find(|r| r.detected_lang == "fr" && r.rating >= 5.0).unwrap().id;
+
+        let ws = dispatch_api_request(&state, "GET", "/api/workspace?platform=google_maps", None)
+            .await
+            .unwrap();
+        let tab_id = ws["active_tab"]["id"].as_i64().unwrap();
+
+        // 1. Default show_language_flags == true renders vector flags for en, it, fr and exports valid PDF
+        for template in ["classic_grid", "split_sidebar", "spotlight_hero"] {
+            let updated = dispatch_api_request(
+                &state,
+                "PUT",
+                "/api/tabs",
+                Some(json!({
+                    "id": tab_id,
+                    "selected_review_ids": [en_id, it_id, fr_id],
+                    "layout": {
+                        "template": template,
+                        "page_format": "a4",
+                        "orientation": "portrait",
+                        "header_size": "standard",
+                        "font_mode": "auto_fit",
+                        "manual_font_pt": 11.5,
+                        "show_qr_on_main": true,
+                        "show_owner_replies": false,
+                        "use_google_translation": false,
+                        "show_language_flags": true
+                    }
+                })),
+            )
+            .await
+            .unwrap();
+
+            let svg = updated["render"]["main_poster_svg"].as_str().unwrap();
+            assert!(svg.contains(r#"class="poster-lang-flag" data-lang="en""#));
+            assert!(svg.contains(r#"class="poster-lang-flag" data-lang="it""#));
+            assert!(svg.contains(r#"class="poster-lang-flag" data-lang="fr""#));
+
+            let slots = updated["render"]["card_slots"].as_array().unwrap();
+            assert_eq!(slots.len(), 3);
+            assert_eq!(slots[0]["review_id"].as_i64().unwrap(), en_id);
+            assert_eq!(slots[1]["review_id"].as_i64().unwrap(), it_id);
+            assert_eq!(slots[2]["review_id"].as_i64().unwrap(), fr_id);
+
+            let region = &updated["render"]["cards_region"];
+            assert!(region["width_pt"].as_f64().unwrap() > 400.0);
+            assert!(region["column_width_pt"].as_f64().unwrap() > 150.0);
+
+            if template == "spotlight_hero" {
+                assert_eq!(slots[0]["is_spotlight"], true);
+                assert!(
+                    (slots[0]["width_pt"].as_f64().unwrap() - region["width_pt"].as_f64().unwrap()).abs()
+                        < 0.5
+                );
+                assert_eq!(slots[1]["is_spotlight"], false);
+            }
+
+            let pdf_bytes = convert_svg_to_vector_pdf(svg).unwrap();
+            assert!(pdf_bytes.starts_with(b"%PDF-"));
+        }
+
+        // 2. Disabling show_language_flags omits flags cleanly on the poster SVG
+        let no_flags = dispatch_api_request(
+            &state,
+            "PUT",
+            "/api/tabs",
+            Some(json!({
+                "id": tab_id,
+                "selected_review_ids": [en_id, it_id, fr_id],
+                "layout": {
+                    "template": "classic_grid",
+                    "page_format": "a4",
+                    "orientation": "portrait",
+                    "header_size": "standard",
+                    "font_mode": "auto_fit",
+                    "manual_font_pt": 11.5,
+                    "show_qr_on_main": true,
+                    "show_owner_replies": false,
+                    "use_google_translation": false,
+                    "show_language_flags": false
+                }
+            })),
+        )
+        .await
+        .unwrap();
+        assert!(!no_flags["render"]["main_poster_svg"]
+            .as_str()
+            .unwrap()
+            .contains("poster-lang-flag"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -8,7 +8,7 @@ MyBestReviews is designed around a single-page storefront workflow: every poster
 
 In the left pane (**1. Browse & Filter Reviews**), every filter works **100% offline**:
 
-- **Auto-Detected Languages**: Reviews are automatically tagged by language locally using lexical + trigram detection. Click any language pill (e.g. `English`, `Italiano`, `Français`) to focus on a single language, or `All / Mixed` to view all reviews together.
+- **Auto-Detected Languages & Mini Flags**: Reviews are automatically tagged by language locally using lexical + trigram detection, displaying a tiny vector language flag in both the left curation list and on the printed poster sheet. Click any language pill (e.g. `English`, `Italiano`, `Français`) to focus on a single language, or `All / Mixed` to view all reviews together. Long reviews appear truncated to 3 lines in the left column and expand on click while remaining 100% uncut on the poster.
 - **Re-Tagging Short Reviews**: If a one-word exclamation like *"Top!"* or *"Super!"* is tagged `Short/All`, you can adjust its language badge using the small dropdown on that review card. This is the only editable metadata on a review—its text remains untouched.
 - **Minimum Score & Date Range**: Filter by `5.0 only`, `4.0+`, `3.0+`, or `1.0+`, and narrow by `All time`, `Last 30 days`, `Last 6 months`, `Last 12 months`, or a custom date range.
 - **Sort Order**: Sort offline by **Most Recent First** or **Highest Rated First**, or choose an optional AI preset when AI Assist is unlocked.
@@ -23,7 +23,7 @@ Use the tabs bar beneath the header to keep multiple independent display boards 
 - *Vetrina Italiano* — A4 Landscape, Split Sidebar, Italian reviews
 - *Counter TV (16:9)* — Digital Screen Landscape, Spotlight Hero
 
-Each tab independently remembers its **filters**, **selected reviews & exact manual order** (`↑` / `↓`), and **layout settings**. Use **+ New Selection**, **Duplicate**, **Rename**, and **Delete** to manage boards.
+Each tab independently remembers its **filters**, **selected reviews & exact manual order** (drag-and-drop directly on the poster sheet, drag from the left column onto the sheet, drag off the sheet to remove, or `↑` / `↓` buttons), and **layout settings**. Use **+ New Selection**, **Duplicate**, **Rename**, and **Delete** to manage boards.
 
 ---
 
@@ -38,7 +38,7 @@ In the right pane (**Single-Page Display & Export**):
 | **Orientation** | Portrait · Landscape |
 | **Score Header Size** | Compact (S) · Standard (M) · Large (L) · Hero Banner (XL) |
 | **Review Font Size** | **Auto-Fit 1 Page** (recommended) or manual `8–20 pt` slider with live overflow warning |
-| **Toggles** | Show QR on main page · Include owner replies · Show "Translated by Google" (Google Maps) |
+| **Toggles** | Show QR on main page · Show language flags · Include owner replies · Show "Translated by Google" (Google Maps) |
 
 !!! note "Overflow Protection"
     When **Auto-Fit 1 Page** is enabled, the layout engine computes exact text wrapping using bundled Inter TrueType metrics and picks the largest readable font size and column count that fits uncut on a single page. If you switch to manual font sizing and exceed the page height, a yellow warning pill reports the exact overflow in points before you export.

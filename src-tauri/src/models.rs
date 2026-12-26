@@ -222,6 +222,8 @@ pub struct SelectionLayout {
     pub show_owner_replies: bool,
     #[serde(default)]
     pub use_google_translation: bool,
+    #[serde(default = "default_true")]
+    pub show_language_flags: bool,
 }
 
 fn default_template() -> String {
@@ -258,6 +260,7 @@ impl Default for SelectionLayout {
             show_qr_on_main: true,
             show_owner_replies: false,
             use_google_translation: false,
+            show_language_flags: true,
         }
     }
 }
@@ -290,8 +293,35 @@ pub struct LayoutFitReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PosterCardsRegion {
+    pub x_pt: f32,
+    pub y_pt: f32,
+    pub width_pt: f32,
+    pub avail_height_pt: f32,
+    pub gap_pt: f32,
+    pub column_width_pt: f32,
+    pub columns: usize,
+    pub spotlight_first: bool,
+    pub embedded_store_card_h_pt: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PosterCardSlot {
+    pub review_id: i64,
+    pub index: usize,
+    pub col: usize,
+    pub x_pt: f32,
+    pub y_pt: f32,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    pub is_spotlight: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PosterRenderResult {
     pub main_poster_svg: String,
     pub standalone_qr_svg: String,
     pub fit_report: LayoutFitReport,
+    pub cards_region: PosterCardsRegion,
+    pub card_slots: Vec<PosterCardSlot>,
 }

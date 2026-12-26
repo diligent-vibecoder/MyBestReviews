@@ -75,10 +75,13 @@
       <div class="pane-card filters-card">
         <div class="card-header-row">
           <h2 id="curation-heading" data-i18n="filters.heading">1. Browse &amp; Filter Reviews</h2>
-          <span class="integrity-note" data-i18n="filters.integrityNote">Verbatim &amp; uneditable</span>
+          <div class="header-right-cluster">
+            <span class="integrity-note" data-i18n="filters.integrityNote">Verbatim &amp; uneditable</span>
+            <button type="button" class="btn btn-xs btn-ghost section-collapse-btn" id="btn-toggle-filters" aria-expanded="true" aria-controls="filters-grid-body" title="Collapse or expand filters" data-i18n-title="filters.toggleSectionTitle">▾</button>
+          </div>
         </div>
 
-        <search class="filters-grid">
+        <search class="filters-grid" id="filters-grid-body">
           <div class="filter-group full-span">
             <div class="filter-label-row">
               <span class="filter-label" data-i18n="filters.languagesLabel">Languages</span>
@@ -164,16 +167,19 @@
       </div>
 
       <!-- SELECTED & MANUALLY ORDERED REVIEWS -->
-      <div class="pane-card selected-list-card">
+      <div class="pane-card selected-list-card" id="selected-list-card">
         <div class="card-header-row">
           <h2><span data-i18n="selected.headingPrefix">2. Highlighted on This Page</span> (<span id="selected-count-badge">0</span>)</h2>
           <div class="quick-pick-btns">
             <button type="button" class="btn btn-xs btn-secondary" id="btn-pick-top4" title="Replace selection with top 4 ranked reviews" data-i18n="selected.pickTop4" data-i18n-title="selected.pickTop4Title">Pick Top 4</button>
             <button type="button" class="btn btn-xs btn-ghost" id="btn-clear-selected" data-i18n="selected.clear">Clear</button>
+            <button type="button" class="btn btn-xs btn-ghost section-collapse-btn" id="btn-toggle-selected" aria-expanded="true" aria-controls="selected-section-body" title="Collapse or expand selected list" data-i18n-title="selected.toggleSectionTitle">▾</button>
           </div>
         </div>
-        <p class="helper-caption" data-i18n="selected.caption">Use ↑ / ↓ to reorder how reviews appear on your single-page display.</p>
-        <ul class="review-list selected-reviews-ul" id="selected-reviews-list"></ul>
+        <div id="selected-section-body">
+          <p class="helper-caption" data-i18n="selected.caption">Drag reviews onto the page (or reorder right on the sheet).</p>
+          <ul class="review-list selected-reviews-ul" id="selected-reviews-list"></ul>
+        </div>
       </div>
 
       <!-- RANKED CANDIDATE POOL -->
@@ -254,6 +260,10 @@
               <span data-i18n="layout.showQr">Show QR on main page</span>
             </label>
             <label class="inline-check">
+              <input type="checkbox" id="check-show-flags" checked />
+              <span data-i18n="layout.showFlags">Show language flags</span>
+            </label>
+            <label class="inline-check">
               <input type="checkbox" id="check-owner-replies" />
               <span data-i18n="layout.ownerReplies">Include owner replies</span>
             </label>
@@ -281,7 +291,12 @@
 
       <!-- 100% WYSIWYG VECTOR SVG STAGE (SCALED TO FIT VIEWPORT, NO SCROLLING ON POSTER) -->
       <div class="preview-stage-wrapper" id="preview-stage-wrapper">
-        <div class="svg-sheet-frame" id="svg-sheet-frame" aria-label="Live single-page vector poster preview" data-i18n-aria-label="preview.stageAria"></div>
+        <div class="svg-sheet-frame" id="svg-sheet-frame" aria-label="Live single-page vector poster preview" data-i18n-aria-label="preview.stageAria">
+          <div class="sheet-canvas-box" id="sheet-canvas-box">
+            <div class="sheet-svg-mount" id="sheet-svg-mount"></div>
+            <div class="poster-interactive-overlay" id="poster-interactive-overlay"></div>
+          </div>
+        </div>
       </div>
     </section>
   </main>

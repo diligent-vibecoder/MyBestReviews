@@ -59,7 +59,7 @@ The repository includes three GitHub Actions workflows:
 2. Commit the version bump to `main`.
 3. Create and push a matching `v*` tag:
    ```bash
-   git tag v0.2.0
+   git tag v0.3.0
    git push origin main --tags
    ```
 4. Once **Build & Publish Release** finishes, the GitHub Release and all 1-click download links update automatically.
