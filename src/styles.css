@@ -176,6 +176,52 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+.ui-lang-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 3px 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+}
+
+.ui-lang-icon {
+  color: var(--text-faint);
+  margin-right: 2px;
+  flex-shrink: 0;
+}
+
+.ui-lang-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 4px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ui-lang-btn:hover {
+  color: var(--text);
+}
+
+.ui-lang-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.ui-lang-btn[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-contrast);
 }
 
 .store-mode-cluster {
@@ -1003,6 +1049,10 @@ dialog::backdrop {
 }
 
 @media (max-width: 1120px) {
+  .top-bar {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
   .workspace-grid {
     grid-template-columns: 380px 1fr;
   }

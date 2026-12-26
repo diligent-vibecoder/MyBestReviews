@@ -1,12 +1,26 @@
 (function () {
   "use strict";
 
+  const {
+    t,
+    setLang,
+    applyDom,
+    onChange,
+    formatDate,
+    formatLangName,
+    formatSourceLabel,
+    formatActivationLabel,
+    formatOverflowWarning,
+  } = window.MBR_I18N;
+
   const state = {
     platform: localStorage.getItem("mbr_active_platform") === "tripadvisor" ? "tripadvisor" : "google_maps",
     activeTabIdByPlatform: {},
     previewMode: "main_poster", // "main_poster" | "qr_card"
     workspace: null,
     toastTimer: null,
+    testerMode: "custom", // "custom" | "review"
+    lastTesterResult: null,
   };
 
   // Fallback for browsers without native <dialog closedby="any"> support
@@ -101,7 +115,7 @@
       const ws = await apiCall("GET", url);
       applyWorkspacePayload(ws);
     } catch (err) {
-      showToast(`Error loading workspace: ${err}`);
+      showToast(t("toast.loadWorkspaceError", { err }));
     }
   }
 
@@ -131,15 +145,21 @@
     statusBtn.classList.toggle("demo", !isLive);
     statusBtn.classList.toggle("live", isLive);
     if (isLive) {
-      statusLabel.textContent = `${profile.store_name} · ${profile.overall_rating.toFixed(1)} (${profile.total_review_count})`;
+      statusLabel.textContent = t("header.liveStatusBadge", {
+        store: profile.store_name,
+        rating: profile.overall_rating.toFixed(1),
+        count: profile.total_review_count,
+      });
     } else {
-      statusLabel.textContent = `DEMO MODE · ${profile.store_name}`;
+      statusLabel.textContent = t("header.demoModeBadge", {
+        store: profile.store_name,
+      });
     }
 
     const aiLabel = document.getElementById("ai-status-label");
     aiLabel.textContent = activation.unlocked
-      ? `AI Assist · Active (${activation.label || "Jev"})`
-      : "AI Assist (Optional)";
+      ? t("header.aiActive", { label: formatActivationLabel(activation.label) })
+      : t("header.aiOptional");
   }
 
   function renderSelectionTabs(tabs, activeTab) {
@@ -179,6 +199,20 @@
     document.getElementById("btn-delete-tab").disabled = tabs.length <= 1;
   }
 
+  function updateRunJevButtonLabel(filters, languageCounts) {
+    const runBtn = document.getElementById("btn-run-jev");
+    if (!runBtn || runBtn.disabled) return;
+    if (filters.languages && filters.languages.length === 1) {
+      const match = languageCounts.find((lc) => lc.code === filters.languages[0]);
+      const lbl = match
+        ? `${formatLangName(match.code, match.name)} (${match.count})`
+        : filters.languages[0].toUpperCase();
+      runBtn.textContent = t("filters.runJevLang", { lang: lbl });
+    } else {
+      runBtn.textContent = t("filters.runJevAll");
+    }
+  }
+
   function renderFilterControls(activeTab, languageCounts) {
     const f = activeTab.filters;
     const pillsRow = document.getElementById("lang-pills-row");
@@ -191,7 +225,7 @@
     allBtn.type = "button";
     allBtn.className = "lang-pill";
     allBtn.setAttribute("aria-pressed", allSelected ? "true" : "false");
-    allBtn.textContent = `All / Mixed (${totalCount})`;
+    allBtn.textContent = t("filters.allMixed", { count: totalCount });
     allBtn.addEventListener("click", () => {
       updateActiveTab({ filters: { ...f, languages: [] } });
     });
@@ -203,15 +237,9 @@
       pill.type = "button";
       pill.className = "lang-pill";
       pill.setAttribute("aria-pressed", active ? "true" : "false");
-      pill.textContent = `${lc.name} (${lc.count})`;
+      pill.textContent = `${formatLangName(lc.code, lc.name)} (${lc.count})`;
       pill.addEventListener("click", () => {
-        // Clicking one language sets strict filter to that language (or Shift/multi toggles if already selected with others)
-        let nextLangs;
-        if (active && f.languages.length === 1) {
-          nextLangs = [];
-        } else {
-          nextLangs = [lc.code];
-        }
+        const nextLangs = active && f.languages.length === 1 ? [] : [lc.code];
         updateActiveTab({ filters: { ...f, languages: nextLangs } });
       });
       pillsRow.appendChild(pill);
@@ -226,17 +254,7 @@
     document.getElementById("select-ranking-preset").value = activePreset;
     document.getElementById("input-specialty-prompt").value = f.specialty_prompt || "";
 
-    // Update scope-aware label on the optional Jev scoring button
-    const runBtn = document.getElementById("btn-run-jev");
-    if (runBtn && !runBtn.disabled) {
-      if (f.languages && f.languages.length === 1) {
-        const match = languageCounts.find((lc) => lc.code === f.languages[0]);
-        const lbl = match ? `${match.name} (${match.count})` : f.languages[0].toUpperCase();
-        runBtn.textContent = `Rank ${lbl} with Jev`;
-      } else {
-        runBtn.textContent = "Rank All Languages with Jev";
-      }
-    }
+    updateRunJevButtonLabel(f, languageCounts);
     if (isAiRankingPreset(activePreset)) {
       document.getElementById("details-ai-panel").open = true;
     }
@@ -267,36 +285,27 @@
     const fitText = document.getElementById("fit-status-text");
     if (fitReport.fits_on_single_page) {
       fitPill.className = "fit-status-pill ok";
-      fitText.textContent = `✓ Fits uncut on 1 page · ${fitReport.columns_used} col · ${fitReport.effective_font_pt.toFixed(1)} pt`;
+      fitText.textContent = t("fit.ok", {
+        cols: fitReport.columns_used,
+        pt: fitReport.effective_font_pt.toFixed(1),
+      });
     } else {
       fitPill.className = "fit-status-pill warn";
-      fitText.textContent = fitReport.warning_message || "Page overflow — switch to Auto-Fit or remove 1 review";
+      fitText.textContent = formatOverflowWarning(fitReport);
     }
   }
 
-  const LANG_OPTIONS = [
-    ["en", "EN"],
-    ["it", "IT"],
-    ["fr", "FR"],
-    ["de", "DE"],
-    ["es", "ES"],
-    ["pt", "PT"],
-    ["nl", "NL"],
-    ["und", "Short/All"],
-  ];
-
-  function formatDisplayDate(iso, fallback) {
-    if (iso && iso.length >= 10) {
-      const d = new Date(iso);
-      if (!Number.isNaN(d.getTime())) {
-        return d.toLocaleDateString("en-GB", {
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-        });
-      }
-    }
-    return fallback || iso || "";
+  function getLangTagOptions() {
+    return [
+      ["en", "EN"],
+      ["it", "IT"],
+      ["fr", "FR"],
+      ["de", "DE"],
+      ["es", "ES"],
+      ["pt", "PT"],
+      ["nl", "NL"],
+      ["und", t("review.langUnd")],
+    ];
   }
 
   function buildReviewListItem(item, isSelectedSection, indexInSelected, totalSelected, selectedIdSet) {
@@ -336,7 +345,7 @@
       upBtn.className = "btn btn-xs btn-outline";
       upBtn.textContent = "↑";
       upBtn.disabled = indexInSelected === 0;
-      upBtn.setAttribute("aria-label", `Move review by ${rev.author_name} earlier`);
+      upBtn.setAttribute("aria-label", t("review.moveEarlierAria", { author: rev.author_name }));
       upBtn.addEventListener("click", () => moveSelectedReview(indexInSelected, -1));
 
       const downBtn = document.createElement("button");
@@ -344,7 +353,7 @@
       downBtn.className = "btn btn-xs btn-outline";
       downBtn.textContent = "↓";
       downBtn.disabled = indexInSelected === totalSelected - 1;
-      downBtn.setAttribute("aria-label", `Move review by ${rev.author_name} later`);
+      downBtn.setAttribute("aria-label", t("review.moveLaterAria", { author: rev.author_name }));
       downBtn.addEventListener("click", () => moveSelectedReview(indexInSelected, 1));
 
       reorderWrap.append(upBtn, downBtn);
@@ -365,7 +374,10 @@
     if (showAiBadges && typeof item.lang_rank === "number" && !isSelectedSection) {
       const rankChip = document.createElement("span");
       rankChip.className = "lang-rank-chip";
-      rankChip.textContent = `#${item.lang_rank} in ${(rev.detected_lang || "all").toUpperCase()}`;
+      rankChip.textContent = t("review.rankInLang", {
+        rank: item.lang_rank,
+        lang: (rev.detected_lang || "all").toUpperCase(),
+      });
       metaRow.appendChild(rankChip);
     }
 
@@ -374,21 +386,25 @@
       jevChip.className = "jev-score-chip";
       jevChip.textContent = `Jev ${item.composite_score.toFixed(0)}%`;
       if (item.jev) {
-        jevChip.title = `Clarity ${(item.jev.clarity_score * 100).toFixed(0)}% · Specificity ${(item.jev.specificity_score * 100).toFixed(0)}% · Warmth ${(item.jev.warmth_score * 100).toFixed(0)}%`;
+        jevChip.title = t("review.jevBadgeTitle", {
+          clarity: (item.jev.clarity_score * 100).toFixed(0),
+          specificity: (item.jev.specificity_score * 100).toFixed(0),
+          warmth: (item.jev.warmth_score * 100).toFixed(0),
+        });
       }
       metaRow.appendChild(jevChip);
     }
 
     const dateSpan = document.createElement("span");
-    dateSpan.textContent = formatDisplayDate(rev.published_at, rev.raw_time_label);
+    dateSpan.textContent = formatDate(rev.published_at, rev.raw_time_label);
     metaRow.appendChild(dateSpan);
 
     // Language tag selector (the ONLY allowed tag adjustment—never edits review text)
     const langSelect = document.createElement("select");
     langSelect.className = "lang-tag-select";
-    langSelect.setAttribute("aria-label", `Language tag for review by ${rev.author_name}`);
+    langSelect.setAttribute("aria-label", t("review.langTagAria", { author: rev.author_name }));
     let hasOpt = false;
-    for (const [code, label] of LANG_OPTIONS) {
+    for (const [code, label] of getLangTagOptions()) {
       const opt = document.createElement("option");
       opt.value = code;
       opt.textContent = label;
@@ -415,27 +431,27 @@
         });
         applyWorkspacePayload(ws);
       } catch (err) {
-        showToast(`Failed to update language badge: ${err}`);
+        showToast(t("toast.langTagFailed", { err }));
       }
     });
     metaRow.appendChild(langSelect);
 
     const textP = document.createElement("p");
     textP.className = "rev-verbatim-text";
-    textP.textContent = rev.original_text || "(Rating without written comment)";
+    textP.textContent = rev.original_text || t("review.emptyText");
 
     li.append(topRow, metaRow, textP);
 
     if (rev.translated_text) {
       const trNote = document.createElement("p");
       trNote.className = "rev-sub-note";
-      trNote.textContent = `Translated by Google available: "${rev.translated_text}"`;
+      trNote.textContent = t("review.googleTransNote", { text: rev.translated_text });
       li.appendChild(trNote);
     }
     if (rev.owner_reply_text) {
       const repNote = document.createElement("p");
       repNote.className = "rev-sub-note";
-      repNote.textContent = `Owner reply: "${rev.owner_reply_text}"`;
+      repNote.textContent = t("review.ownerReplyNote", { text: rev.owner_reply_text });
       li.appendChild(repNote);
     }
 
@@ -445,7 +461,7 @@
   function renderReviewLists(selectedReviews, rankedReviews, activeTab, profile) {
     document.getElementById("selected-count-badge").textContent = String(selectedReviews.length);
     document.getElementById("candidate-count-badge").textContent = String(rankedReviews.length);
-    document.getElementById("source-caption").textContent = profile.source_label;
+    document.getElementById("source-caption").textContent = formatSourceLabel(profile.source_label);
 
     const selectedSet = new Set(activeTab.selected_review_ids);
     const selUl = document.getElementById("selected-reviews-list");
@@ -454,7 +470,7 @@
     if (selectedReviews.length === 0) {
       const emptyLi = document.createElement("li");
       emptyLi.className = "helper-caption";
-      emptyLi.textContent = "Check reviews below (or click 'Pick Top 4') to add them to this page.";
+      emptyLi.textContent = t("selected.empty");
       selUl.appendChild(emptyLi);
     } else {
       selectedReviews.forEach((item, idx) => {
@@ -474,7 +490,10 @@
     if (shouldGroupByLang) {
       // Separate AI-ranked well-written reviews cleanly by language!
       const langNames = new Map(
-        (state.workspace.language_counts || []).map((lc) => [lc.code, lc.name])
+        (state.workspace.language_counts || []).map((lc) => [
+          lc.code,
+          formatLangName(lc.code, lc.name),
+        ])
       );
       const groups = new Map();
       for (const item of rankedReviews) {
@@ -489,12 +508,15 @@
         hdrLi.className = "lang-group-header";
 
         const titleSpan = document.createElement("span");
-        titleSpan.textContent = `${langNames.get(code) || code.toUpperCase()} — Best Written (${groupItems.length})`;
+        titleSpan.textContent = t("candidates.groupBestWritten", {
+          lang: langNames.get(code) || code.toUpperCase(),
+          count: groupItems.length,
+        });
 
         const pickBtn = document.createElement("button");
         pickBtn.type = "button";
         pickBtn.className = "btn btn-xs btn-outline";
-        pickBtn.textContent = `Pick Top ${Math.min(3, groupItems.length)}`;
+        pickBtn.textContent = t("candidates.pickTopN", { count: Math.min(3, groupItems.length) });
         pickBtn.addEventListener("click", () => {
           const topIds = groupItems.slice(0, 3).map((it) => it.id);
           updateActiveTab({ selected_review_ids: topIds });
@@ -566,7 +588,7 @@
       });
       applyWorkspacePayload(ws);
     } catch (err) {
-      showToast(`Update failed: ${err}`);
+      showToast(t("toast.updateFailed", { err }));
     }
   }
 
@@ -625,9 +647,7 @@
     if (!state.workspace) return;
     const fit = state.workspace.render.fit_report;
     if (target === "main_poster" && !fit.fits_on_single_page) {
-      const proceed = window.confirm(
-        "Warning: The selected reviews currently overflow the bottom of 1 page at this manual font size.\n\nClick Cancel to switch to Auto-Fit or uncheck a review, or OK to export anyway."
-      );
+      const proceed = window.confirm(t("export.confirmOverflow"));
       if (!proceed) return;
     }
 
@@ -639,21 +659,35 @@
         format,
       });
       triggerBrowserDownload(res.bytes_b64, res.mime_type, res.file_name);
-      showToast(`Saved ${res.file_name} to ${res.saved_path}`, true);
+      showToast(t("export.saved", { file: res.file_name, path: res.saved_path }), true);
     } catch (err) {
-      showToast(`Export failed: ${err}`);
+      showToast(t("export.failed", { err }));
     }
   }
 
-  function openGuideModal() {
-    const dlg = document.getElementById("dialog-guide");
+  function syncGuideModalHeader() {
     const isGoogle = state.platform === "google_maps";
     document.getElementById("guide-platform-eyebrow").textContent = isGoogle
-      ? "Google Maps — Store Owner Setup"
-      : "Tripadvisor — Store Owner Setup";
+      ? t("guide.eyebrowGoogle")
+      : t("guide.eyebrowTa");
     document.getElementById("guide-panel-google").hidden = !isGoogle;
     document.getElementById("guide-panel-tripadvisor").hidden = isGoogle;
-    dlg.showModal();
+  }
+
+  function openGuideModal() {
+    syncGuideModalHeader();
+    document.getElementById("dialog-guide").showModal();
+  }
+
+  function syncStoreModalModeOptions() {
+    if (!state.workspace) return;
+    const p = state.workspace.profile;
+    const modeSelect = document.getElementById("select-store-mode");
+    const liveOpt = modeSelect.querySelector('option[value="live"]');
+    liveOpt.disabled = !p.has_live_reviews;
+    liveOpt.textContent = p.has_live_reviews
+      ? t("store.modeLiveReady", { count: p.live_review_count })
+      : t("store.modeLiveLocked");
   }
 
   function openStoreModal() {
@@ -664,38 +698,131 @@
     document.getElementById("input-store-qr").value = p.review_qr_url || "";
     document.getElementById("select-poster-locale").value = p.poster_locale || "en";
 
-    const modeSelect = document.getElementById("select-store-mode");
-    const liveOpt = modeSelect.querySelector('option[value="live"]');
-    liveOpt.disabled = !p.has_live_reviews;
-    liveOpt.textContent = p.has_live_reviews
-      ? `Verified Live Store Reviews (${p.live_review_count} loaded — No watermark)`
-      : "Verified Live Store Reviews (Import real reviews first via '?' button)";
-    modeSelect.value = p.mode;
+    syncStoreModalModeOptions();
+    document.getElementById("select-store-mode").value = p.mode;
 
     document.getElementById("dialog-store").showModal();
   }
 
-  function openActivationModal() {
+  function syncActivationModalBanner() {
     if (!state.workspace) return;
     const act = state.workspace.activation;
     const banner = document.getElementById("activation-modal-banner");
     const clearBtn = document.getElementById("btn-clear-activation");
 
     if (act.unlocked) {
-      banner.textContent = `✓ AI Ranking is active (${act.label || "Activated"} · Model: ${act.model}).`;
+      banner.textContent = t("act.bannerActive", {
+        label: formatActivationLabel(act.label),
+        model: act.model,
+      });
       clearBtn.hidden = false;
     } else {
       banner.textContent =
         act.available_slots_count > 0
-          ? `Enter your family Activation Code to unlock TypeSafe Jev (${act.model}) review ranking.`
-          : "Enter your Activation Code (or expand below to paste an OpenRouter API key) to enable live Jev AI ranking.";
+          ? t("act.bannerWithSlots", { model: act.model })
+          : t("act.bannerNoSlots");
       clearBtn.hidden = true;
     }
+  }
+
+  function openActivationModal() {
+    if (!state.workspace) return;
+    syncActivationModalBanner();
     document.getElementById("input-activation-code").value = "";
     document.getElementById("dialog-activation").showModal();
   }
 
+  function renderTesterResults(tr) {
+    state.lastTesterResult = tr;
+    document.getElementById("tester-lang-readout").textContent = t("tester.langSummary", {
+      name: formatLangName(tr.detected_lang, tr.detected_lang_name),
+      code: tr.detected_lang.toUpperCase(),
+      words: tr.word_count,
+    });
+
+    const presetsRow = document.getElementById("tester-presets-row");
+    presetsRow.replaceChildren();
+    const presets = [
+      [t("tester.presetBest"), tr.preset_scores?.best_overall],
+      [t("tester.presetShort"), tr.preset_scores?.short_punchy],
+      [t("tester.presetDetailed"), tr.preset_scores?.detailed_stories],
+    ];
+    for (const [label, val] of presets) {
+      const box = document.createElement("div");
+      box.className = "preset-score-box";
+      const lEl = document.createElement("span");
+      lEl.className = "preset-score-label";
+      lEl.textContent = label;
+      const vEl = document.createElement("span");
+      vEl.className = "preset-score-val";
+      vEl.textContent = typeof val === "number" ? `${val.toFixed(1)}%` : "—";
+      box.append(lEl, vEl);
+      presetsRow.appendChild(box);
+    }
+
+    const grid = document.getElementById("tester-queries-grid");
+    grid.replaceChildren();
+    for (const q of tr.queries || []) {
+      const card = document.createElement("div");
+      card.className = "query-card";
+
+      const head = document.createElement("div");
+      head.className = "query-card-head";
+      const title = document.createElement("span");
+      title.className = "query-card-title";
+      title.textContent = q.title;
+      const badge = document.createElement("span");
+      badge.className = "jev-score-chip";
+      badge.textContent = t("tester.confBadge", {
+        score: (q.normalized_score * 100).toFixed(1),
+        conf: (q.confidence * 100).toFixed(0),
+      });
+      head.append(title, badge);
+
+      const probList = document.createElement("div");
+      probList.className = "query-prob-list";
+      const maxP = Math.max(...q.levels.map((l) => l.probability), 0);
+      for (const lvl of q.levels) {
+        const pct = (lvl.probability * 100).toFixed(1);
+        const row = document.createElement("div");
+        row.className = `prob-row${lvl.probability >= maxP && maxP > 0 ? " is-winner" : ""}`;
+        const rHead = document.createElement("div");
+        rHead.className = "prob-row-head";
+        const lSpan = document.createElement("span");
+        lSpan.textContent = lvl.label;
+        const pSpan = document.createElement("span");
+        pSpan.textContent = `${pct}%`;
+        rHead.append(lSpan, pSpan);
+
+        const track = document.createElement("div");
+        track.className = "prob-bar-track";
+        const fill = document.createElement("div");
+        fill.className = "prob-bar-fill";
+        fill.style.setProperty("--prob-pct", `${pct}%`);
+        track.appendChild(fill);
+
+        row.append(rHead, track);
+        probList.appendChild(row);
+      }
+
+      card.append(head, probList);
+      grid.appendChild(card);
+    }
+
+    document.getElementById("tester-raw-req").textContent = JSON.stringify(tr.request_payload, null, 2);
+    document.getElementById("tester-raw-resp").textContent = JSON.stringify(tr.raw_response, null, 2);
+    document.getElementById("tester-results-container").hidden = false;
+  }
+
   function wireEvents() {
+    // UI Language switcher (interface only — never modifies poster locale or reviews)
+    for (const btn of document.querySelectorAll(".ui-lang-btn[data-ui-lang]")) {
+      btn.addEventListener("click", () => {
+        const targetLang = btn.getAttribute("data-ui-lang");
+        if (targetLang) setLang(targetLang);
+      });
+    }
+
     // Platform switcher
     document.getElementById("btn-platform-google").addEventListener("click", () => {
       if (state.platform !== "google_maps") loadWorkspace("google_maps");
@@ -718,7 +845,7 @@
 
     // Selection Tabs CRUD
     document.getElementById("btn-new-tab").addEventListener("click", async () => {
-      const name = window.prompt("Name for new review selection tab (e.g. 'Italiano', 'English Landscape'):", "New Selection");
+      const name = window.prompt(t("tabs.promptNew"), t("tabs.promptNewDefault"));
       if (!name) return;
       try {
         const ws = await apiCall("POST", "/api/tabs", {
@@ -727,7 +854,7 @@
         });
         applyWorkspacePayload(ws);
       } catch (err) {
-        showToast(`Could not create tab: ${err}`);
+        showToast(t("toast.tabCreateFailed", { err }));
       }
     });
 
@@ -740,14 +867,14 @@
         });
         applyWorkspacePayload(ws);
       } catch (err) {
-        showToast(`Could not duplicate tab: ${err}`);
+        showToast(t("toast.tabDupFailed", { err }));
       }
     });
 
     document.getElementById("btn-rename-tab").addEventListener("click", () => {
       if (!state.workspace) return;
       const cur = state.workspace.active_tab;
-      const next = window.prompt("Rename selection tab:", cur.name);
+      const next = window.prompt(t("tabs.promptRename"), cur.name);
       if (next && next.trim()) {
         updateActiveTab({ name: next.trim() });
       }
@@ -756,12 +883,12 @@
     document.getElementById("btn-delete-tab").addEventListener("click", async () => {
       if (!state.workspace) return;
       const cur = state.workspace.active_tab;
-      if (!window.confirm(`Delete selection tab "${cur.name}"?`)) return;
+      if (!window.confirm(t("tabs.confirmDelete", { name: cur.name }))) return;
       try {
         const ws = await apiCall("DELETE", "/api/tabs", { id: cur.id });
         applyWorkspacePayload(ws);
       } catch (err) {
-        showToast(`Could not delete tab: ${err}`);
+        showToast(t("toast.tabDeleteFailed", { err }));
       }
     });
 
@@ -802,7 +929,7 @@
       const btn = document.getElementById("btn-run-jev");
       const specPrompt = document.getElementById("input-specialty-prompt").value.trim();
       btn.disabled = true;
-      btn.textContent = "Scoring with Jev...";
+      btn.textContent = t("filters.runJevBusy");
       try {
         // Persist specialty prompt on tab filters if changed
         if (specPrompt !== (state.workspace.active_tab.filters.specialty_prompt || "")) {
@@ -825,16 +952,28 @@
         applyWorkspacePayload(ws);
         const rep = ws.score_report;
         if (rep) {
-          const scopeLabel = activeLangs.length > 0 ? activeLangs.join(", ").toUpperCase() : "all languages";
+          const scopeLabel =
+            activeLangs.length > 0 ? activeLangs.join(", ").toUpperCase() : t("toast.allLanguages");
           showToast(
-            `Jev scored ${scopeLabel} (${rep.evaluated_count} newly scored, ${rep.cached_skipped_count} cached/skipped).`
+            t("toast.jevScored", {
+              scope: scopeLabel,
+              evaluated: rep.evaluated_count,
+              cached: rep.cached_skipped_count,
+            })
           );
         }
       } catch (err) {
         showToast(`${err}`);
       } finally {
         btn.disabled = false;
-        btn.textContent = "Rank with Jev AI";
+        if (state.workspace) {
+          updateRunJevButtonLabel(
+            state.workspace.active_tab.filters,
+            state.workspace.language_counts
+          );
+        } else {
+          btn.textContent = t("filters.runJev");
+        }
       }
     };
 
@@ -972,7 +1111,6 @@
     });
 
     // Interactive Jev Query Testing Environment
-    let testerMode = "custom"; // "custom" | "review"
     let offlineDetectTimer = null;
 
     const refreshTesterOfflineDetection = async () => {
@@ -992,10 +1130,12 @@
           run_live_jev: false,
         });
         const tr = res.test_result;
-        langOut.textContent = `${tr.detected_lang_name} (${tr.detected_lang.toUpperCase()}) · ${tr.word_count} words`;
-        transOut.textContent = tr.translated_text
-          ? "Google translation block detected & separated automatically"
-          : "Original text only";
+        langOut.textContent = t("tester.langSummary", {
+          name: formatLangName(tr.detected_lang, tr.detected_lang_name),
+          code: tr.detected_lang.toUpperCase(),
+          words: tr.word_count,
+        });
+        transOut.textContent = tr.translated_text ? t("tester.transFound") : t("tester.transNone");
       } catch (_err) {
         langOut.textContent = "—";
       }
@@ -1026,10 +1166,11 @@
 
     const openJevTesterModal = () => {
       populateTesterReviewPicker();
+      state.lastTesterResult = null;
       document.getElementById("tester-results-container").hidden = true;
       document.getElementById("input-tester-specialty").value =
         state.workspace?.active_tab?.filters?.specialty_prompt || "";
-      if (testerMode === "review") {
+      if (state.testerMode === "review") {
         loadSelectedReviewIntoTester();
       } else {
         refreshTesterOfflineDetection();
@@ -1044,7 +1185,7 @@
     });
 
     document.getElementById("btn-tester-mode-custom").addEventListener("click", () => {
-      testerMode = "custom";
+      state.testerMode = "custom";
       document.getElementById("btn-tester-mode-custom").classList.add("active");
       document.getElementById("btn-tester-mode-custom").setAttribute("aria-pressed", "true");
       document.getElementById("btn-tester-mode-review").classList.remove("active");
@@ -1054,7 +1195,7 @@
     });
 
     document.getElementById("btn-tester-mode-review").addEventListener("click", () => {
-      testerMode = "review";
+      state.testerMode = "review";
       document.getElementById("btn-tester-mode-review").classList.add("active");
       document.getElementById("btn-tester-mode-review").setAttribute("aria-pressed", "true");
       document.getElementById("btn-tester-mode-custom").classList.remove("active");
@@ -1074,107 +1215,32 @@
 
     document.getElementById("btn-tester-run").addEventListener("click", async () => {
       if (!state.workspace?.activation?.unlocked) {
-        showToast("Enter an Activation Code or OpenRouter key in 'AI Assist (Optional)' to run live Jev queries.");
+        showToast(t("toast.testerNeedsKey"));
         openActivationModal();
         return;
       }
       const btn = document.getElementById("btn-tester-run");
       btn.disabled = true;
-      btn.textContent = "Running All Queries...";
+      btn.textContent = t("tester.runBusy");
       try {
         const body = {
           platform: state.platform,
           specialty_prompt: document.getElementById("input-tester-specialty").value.trim(),
           run_live_jev: true,
         };
-        if (testerMode === "review") {
+        if (state.testerMode === "review") {
           body.review_id = Number(document.getElementById("select-tester-review").value);
         } else {
           body.custom_text = document.getElementById("textarea-tester-input").value;
           body.rating = Number(document.getElementById("select-tester-rating").value) || 5;
         }
         const res = await apiCall("POST", "/api/jev/test", body);
-        const tr = res.test_result;
-
-        document.getElementById("tester-lang-readout").textContent =
-          `${tr.detected_lang_name} (${tr.detected_lang.toUpperCase()}) · ${tr.word_count} words`;
-
-        // Render preset scores summary
-        const presetsRow = document.getElementById("tester-presets-row");
-        presetsRow.replaceChildren();
-        const presets = [
-          ["Best Written Overall", tr.preset_scores?.best_overall],
-          ["Short & Punchy", tr.preset_scores?.short_punchy],
-          ["Detailed Stories", tr.preset_scores?.detailed_stories],
-        ];
-        for (const [label, val] of presets) {
-          const box = document.createElement("div");
-          box.className = "preset-score-box";
-          const lEl = document.createElement("span");
-          lEl.className = "preset-score-label";
-          lEl.textContent = label;
-          const vEl = document.createElement("span");
-          vEl.className = "preset-score-val";
-          vEl.textContent = typeof val === "number" ? `${val.toFixed(1)}%` : "—";
-          box.append(lEl, vEl);
-          presetsRow.appendChild(box);
-        }
-
-        // Render every query card + probability distribution bars
-        const grid = document.getElementById("tester-queries-grid");
-        grid.replaceChildren();
-        for (const q of tr.queries || []) {
-          const card = document.createElement("div");
-          card.className = "query-card";
-
-          const head = document.createElement("div");
-          head.className = "query-card-head";
-          const title = document.createElement("span");
-          title.className = "query-card-title";
-          title.textContent = q.title;
-          const badge = document.createElement("span");
-          badge.className = "jev-score-chip";
-          badge.textContent = `${(q.normalized_score * 100).toFixed(1)}% · ${(q.confidence * 100).toFixed(0)}% conf`;
-          head.append(title, badge);
-
-          const probList = document.createElement("div");
-          probList.className = "query-prob-list";
-          const maxP = Math.max(...q.levels.map((l) => l.probability), 0);
-          for (const lvl of q.levels) {
-            const pct = (lvl.probability * 100).toFixed(1);
-            const row = document.createElement("div");
-            row.className = `prob-row${lvl.probability >= maxP && maxP > 0 ? " is-winner" : ""}`;
-            const rHead = document.createElement("div");
-            rHead.className = "prob-row-head";
-            const lSpan = document.createElement("span");
-            lSpan.textContent = lvl.label;
-            const pSpan = document.createElement("span");
-            pSpan.textContent = `${pct}%`;
-            rHead.append(lSpan, pSpan);
-
-            const track = document.createElement("div");
-            track.className = "prob-bar-track";
-            const fill = document.createElement("div");
-            fill.className = "prob-bar-fill";
-            fill.style.setProperty("--prob-pct", `${pct}%`);
-            track.appendChild(fill);
-
-            row.append(rHead, track);
-            probList.appendChild(row);
-          }
-
-          card.append(head, probList);
-          grid.appendChild(card);
-        }
-
-        document.getElementById("tester-raw-req").textContent = JSON.stringify(tr.request_payload, null, 2);
-        document.getElementById("tester-raw-resp").textContent = JSON.stringify(tr.raw_response, null, 2);
-        document.getElementById("tester-results-container").hidden = false;
+        renderTesterResults(res.test_result);
       } catch (err) {
         showToast(`${err}`);
       } finally {
         btn.disabled = false;
-        btn.textContent = "Run All Jev Queries";
+        btn.textContent = t("tester.runBtn");
       }
     });
 
@@ -1192,7 +1258,7 @@
         });
         applyWorkspacePayload(ws);
         document.getElementById("dialog-store").close();
-        showToast("Store settings updated.");
+        showToast(t("toast.storeSaved"));
       } catch (err) {
         showToast(`${err}`);
       }
@@ -1206,7 +1272,9 @@
         state.workspace.activation = res.activation;
         renderHeaderStatus(state.workspace.profile, res.activation);
         document.getElementById("dialog-activation").close();
-        showToast(`AI Ranking activated (${res.activation.label}).`);
+        showToast(
+          t("toast.aiActivated", { label: formatActivationLabel(res.activation.label) })
+        );
       } catch (err) {
         showToast(`${err}`);
       }
@@ -1219,7 +1287,7 @@
         state.workspace.activation = res.activation;
         renderHeaderStatus(state.workspace.profile, res.activation);
         document.getElementById("dialog-activation").close();
-        showToast("Personal OpenRouter key saved and activated.");
+        showToast(t("toast.personalKeySaved"));
       } catch (err) {
         showToast(`${err}`);
       }
@@ -1230,20 +1298,20 @@
       state.workspace.activation = res.activation;
       renderHeaderStatus(state.workspace.profile, res.activation);
       document.getElementById("dialog-activation").close();
-      showToast("AI key deactivated.");
+      showToast(t("toast.aiCleared"));
     });
 
     // Google Takeout import
     document.getElementById("btn-import-gtakeout").addEventListener("click", async () => {
       const fileInput = document.getElementById("file-gtakeout");
       if (!fileInput.files || fileInput.files.length === 0) {
-        showToast("Please choose your Google Takeout .zip or reviews.json file first.");
+        showToast(t("toast.takeoutMissingFile"));
         return;
       }
       const file = fileInput.files[0];
       const btn = document.getElementById("btn-import-gtakeout");
       btn.disabled = true;
-      btn.textContent = "Importing Takeout...";
+      btn.textContent = t("toast.takeoutImporting");
       try {
         const bytesB64 = await readFileAsBase64(file);
         const ws = await apiCall("POST", "/api/ingest/google-takeout", {
@@ -1254,14 +1322,12 @@
         });
         applyWorkspacePayload(ws);
         document.getElementById("dialog-guide").close();
-        showToast(
-          `Imported ${ws.profile.live_review_count} verified Google reviews! Demo watermark removed.`
-        );
+        showToast(t("toast.takeoutDone", { count: ws.profile.live_review_count }));
       } catch (err) {
         showToast(`${err}`);
       } finally {
         btn.disabled = false;
-        btn.textContent = "Import Official Google Takeout & Exit Demo Mode";
+        btn.textContent = t("guide.gA.submit");
       }
     });
 
@@ -1270,12 +1336,12 @@
       const cid = document.getElementById("input-goauth-cid").value.trim();
       const secret = document.getElementById("input-goauth-secret").value.trim();
       if (!cid || !secret) {
-        showToast("Enter both your Google OAuth Client ID and Client Secret.");
+        showToast(t("toast.goauthMissing"));
         return;
       }
       const btn = document.getElementById("btn-connect-goauth");
       btn.disabled = true;
-      btn.textContent = "Complete sign-in in browser...";
+      btn.textContent = t("toast.goauthBusy");
       try {
         const ws = await apiCall("POST", "/api/ingest/google-oauth", {
           client_id: cid,
@@ -1283,12 +1349,12 @@
         });
         applyWorkspacePayload(ws);
         document.getElementById("dialog-guide").close();
-        showToast(`Synced ${ws.profile.live_review_count} Google Business Profile reviews!`);
+        showToast(t("toast.goauthDone", { count: ws.profile.live_review_count }));
       } catch (err) {
         showToast(`${err}`);
       } finally {
         btn.disabled = false;
-        btn.textContent = "Sign in with Google & Sync All Reviews";
+        btn.textContent = t("guide.gB.submit");
       }
     });
 
@@ -1297,12 +1363,12 @@
       const apiKey = document.getElementById("input-ta-key").value.trim();
       const loc = document.getElementById("input-ta-loc").value.trim();
       if (!apiKey || !loc) {
-        showToast("Enter both your Tripadvisor Content API key and store URL/ID.");
+        showToast(t("toast.taApiMissing"));
         return;
       }
       const btn = document.getElementById("btn-sync-ta-api");
       btn.disabled = true;
-      btn.textContent = "Fetching Tripadvisor languages...";
+      btn.textContent = t("toast.taApiBusy");
       try {
         const ws = await apiCall("POST", "/api/ingest/tripadvisor-api", {
           api_key: apiKey,
@@ -1310,14 +1376,12 @@
         });
         applyWorkspacePayload(ws);
         document.getElementById("dialog-guide").close();
-        showToast(
-          `Synced ${ws.profile.live_review_count} official Tripadvisor reviews! Demo watermark removed.`
-        );
+        showToast(t("toast.taApiDone", { count: ws.profile.live_review_count }));
       } catch (err) {
         showToast(`${err}`);
       } finally {
         btn.disabled = false;
-        btn.textContent = "Fetch Official Tripadvisor Reviews & Exit Demo Mode";
+        btn.textContent = t("guide.taA.submit");
       }
     });
 
@@ -1325,13 +1389,13 @@
     document.getElementById("btn-import-ta-file").addEventListener("click", async () => {
       const fileInput = document.getElementById("file-ta-export");
       if (!fileInput.files || fileInput.files.length === 0) {
-        showToast("Please select a Tripadvisor JSON or CSV export file.");
+        showToast(t("toast.taFileMissing"));
         return;
       }
       const file = fileInput.files[0];
       const btn = document.getElementById("btn-import-ta-file");
       btn.disabled = true;
-      btn.textContent = "Importing archive...";
+      btn.textContent = t("toast.taFileBusy");
       try {
         const bytesB64 = await readFileAsBase64(file);
         const ws = await apiCall("POST", "/api/ingest/tripadvisor-file", {
@@ -1342,19 +1406,41 @@
         });
         applyWorkspacePayload(ws);
         document.getElementById("dialog-guide").close();
-        showToast(
-          `Imported ${ws.profile.live_review_count} Tripadvisor reviews! Demo watermark removed.`
-        );
+        showToast(t("toast.taFileDone", { count: ws.profile.live_review_count }));
       } catch (err) {
         showToast(`${err}`);
       } finally {
         btn.disabled = false;
-        btn.textContent = "Import Archive & Exit Demo Mode";
+        btn.textContent = t("guide.taB.submit");
+      }
+    });
+
+    // Live UI re-render whenever interface language changes
+    onChange(() => {
+      if (state.workspace) {
+        applyWorkspacePayload(state.workspace);
+      }
+      if (document.getElementById("dialog-guide").open) {
+        syncGuideModalHeader();
+      }
+      if (document.getElementById("dialog-store").open) {
+        syncStoreModalModeOptions();
+      }
+      if (document.getElementById("dialog-activation").open) {
+        syncActivationModalBanner();
+      }
+      if (document.getElementById("dialog-jev-tester").open) {
+        if (state.lastTesterResult) {
+          renderTesterResults(state.lastTesterResult);
+        } else {
+          refreshTesterOfflineDetection();
+        }
       }
     });
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    applyDom(document);
     wireEvents();
     loadWorkspace(state.platform);
   });

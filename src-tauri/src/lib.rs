@@ -43,6 +43,7 @@ use std::sync::Arc;
 
 const EMBEDDED_INDEX_HTML: &str = include_str!("../../src/index.html");
 const EMBEDDED_STYLES_CSS: &str = include_str!("../../src/styles.css");
+const EMBEDDED_I18N_JS: &str = include_str!("../../src/i18n.js");
 const EMBEDDED_APP_JS: &str = include_str!("../../src/app.js");
 
 #[derive(Clone)]
@@ -875,6 +876,7 @@ pub fn build_axum_router(app_state: AppState) -> Router {
     Router::new()
         .route("/", any(handle_index))
         .route("/styles.css", any(handle_static))
+        .route("/i18n.js", any(handle_static))
         .route("/app.js", any(handle_static))
         .route("/api/{*rest}", any(handle_api))
         .with_state(shared)
@@ -891,6 +893,16 @@ async fn handle_static(req: Request) -> Response {
             StatusCode::OK,
             [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
             EMBEDDED_STYLES_CSS,
+        )
+            .into_response()
+    } else if path.ends_with("i18n.js") {
+        (
+            StatusCode::OK,
+            [(
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            )],
+            EMBEDDED_I18N_JS,
         )
             .into_response()
     } else if path.ends_with("app.js") {

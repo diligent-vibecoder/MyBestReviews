@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light" />
-  <title>MyBestReviews — Storefront Review Showcase &amp; Poster Generator</title>
+  <title data-i18n="doc.title">MyBestReviews — Storefront Review Showcase &amp; Poster Generator</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -13,11 +13,11 @@
       <div class="app-mark" aria-hidden="true">★</div>
       <div>
         <h1 class="app-title">MyBestReviews</h1>
-        <p class="app-subtitle">Authentic Storefront Review Posters &amp; QR Cards</p>
+        <p class="app-subtitle" data-i18n="app.subtitle">Authentic Storefront Review Posters &amp; QR Cards</p>
       </div>
     </div>
 
-    <nav class="platform-switcher" aria-label="Review Platform">
+    <nav class="platform-switcher" aria-label="Review Platform" data-i18n-aria-label="header.platformAria">
       <button type="button" class="platform-btn" id="btn-platform-google" data-platform="google_maps" aria-pressed="true">
         <span class="platform-dot google-dot" aria-hidden="true"></span>
         <span>Google Maps</span>
@@ -30,33 +30,42 @@
 
     <div class="top-actions">
       <div class="store-mode-cluster">
-        <button type="button" class="status-badge demo" id="btn-store-status" title="Configure store details or connect real verified reviews">
+        <button type="button" class="status-badge demo" id="btn-store-status" title="Configure store details or connect real verified reviews" data-i18n-title="header.storeStatusTitle">
           <span class="status-indicator" id="store-status-dot" aria-hidden="true"></span>
           <span id="store-status-label">DEMO MODE</span>
         </button>
-        <button type="button" class="help-icon-btn" id="btn-open-guide" aria-label="How to exit Demo Mode and load all real reviews">?</button>
+        <button type="button" class="help-icon-btn" id="btn-open-guide" aria-label="How to exit Demo Mode and load all real reviews" data-i18n-aria-label="header.guideBtnAria">?</button>
       </div>
 
-      <button type="button" class="btn btn-outline btn-sm" id="btn-open-store-settings">
+      <button type="button" class="btn btn-outline btn-sm" id="btn-open-store-settings" data-i18n="header.storeSettings">
         Store &amp; QR Setup
       </button>
 
       <button type="button" class="btn btn-outline btn-sm ai-pill" id="btn-open-activation">
-        <span id="ai-status-label">AI Assist (Optional)</span>
+        <span id="ai-status-label" data-i18n="header.aiOptional">AI Assist (Optional)</span>
       </button>
+
+      <div class="ui-lang-switcher" role="group" aria-label="Interface Language" data-i18n-aria-label="header.uiLangAria">
+        <svg class="ui-lang-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.2"></circle>
+          <path d="M1.8 8h12.4M8 1.8c1.8 1.8 2.6 3.9 2.6 6.2S9.8 12.4 8 14.2M8 1.8C6.2 3.6 5.4 5.7 5.4 8s.8 4.4 2.6 6.2"></path>
+        </svg>
+        <button type="button" class="ui-lang-btn" id="btn-ui-lang-en" data-ui-lang="en" aria-pressed="true" title="Switch interface language to English" data-i18n-title="header.uiLangEnTitle">EN</button>
+        <button type="button" class="ui-lang-btn" id="btn-ui-lang-it" data-ui-lang="it" aria-pressed="false" title="Passa la lingua dell'interfaccia all'italiano" data-i18n-title="header.uiLangItTitle">IT</button>
+      </div>
     </div>
   </header>
 
   <!-- SAVED SELECTION TABS BAR (SEPARATE MEMORY PER PLATFORM / LANGUAGE) -->
-  <section class="selection-tabs-bar" aria-label="Saved review selections">
+  <section class="selection-tabs-bar" aria-label="Saved review selections" data-i18n-aria-label="tabs.sectionAria">
     <div class="tabs-scroll-wrap">
-      <div class="selection-tablist" id="selection-tablist" role="tablist" aria-label="Saved selection boards"></div>
+      <div class="selection-tablist" id="selection-tablist" role="tablist" aria-label="Saved selection boards" data-i18n-aria-label="tabs.listAria"></div>
     </div>
     <div class="tab-bar-actions">
-      <button type="button" class="btn btn-xs btn-secondary" id="btn-new-tab">+ New Selection</button>
-      <button type="button" class="btn btn-xs btn-ghost" id="btn-dup-tab" title="Duplicate current selection tab">Duplicate</button>
-      <button type="button" class="btn btn-xs btn-ghost" id="btn-rename-tab" title="Rename current selection tab">Rename</button>
-      <button type="button" class="btn btn-xs btn-ghost danger-text" id="btn-delete-tab" title="Delete current selection tab">Delete</button>
+      <button type="button" class="btn btn-xs btn-secondary" id="btn-new-tab" data-i18n="tabs.new">+ New Selection</button>
+      <button type="button" class="btn btn-xs btn-ghost" id="btn-dup-tab" title="Duplicate current selection tab" data-i18n="tabs.duplicate" data-i18n-title="tabs.duplicateTitle">Duplicate</button>
+      <button type="button" class="btn btn-xs btn-ghost" id="btn-rename-tab" title="Rename current selection tab" data-i18n="tabs.rename" data-i18n-title="tabs.renameTitle">Rename</button>
+      <button type="button" class="btn btn-xs btn-ghost danger-text" id="btn-delete-tab" title="Delete current selection tab" data-i18n="tabs.delete" data-i18n-title="tabs.deleteTitle">Delete</button>
     </div>
   </section>
 
@@ -65,74 +74,74 @@
     <section class="left-pane" aria-labelledby="curation-heading">
       <div class="pane-card filters-card">
         <div class="card-header-row">
-          <h2 id="curation-heading">1. Browse &amp; Filter Reviews</h2>
-          <span class="integrity-note">Verbatim &amp; uneditable</span>
+          <h2 id="curation-heading" data-i18n="filters.heading">1. Browse &amp; Filter Reviews</h2>
+          <span class="integrity-note" data-i18n="filters.integrityNote">Verbatim &amp; uneditable</span>
         </div>
 
         <search class="filters-grid">
           <div class="filter-group full-span">
             <div class="filter-label-row">
-              <span class="filter-label">Languages</span>
-              <span class="offline-tag">Auto-detected offline · No API key needed</span>
+              <span class="filter-label" data-i18n="filters.languagesLabel">Languages</span>
+              <span class="offline-tag" data-i18n="filters.offlineTag">Auto-detected offline · No API key needed</span>
             </div>
-            <div class="lang-pills-row" id="lang-pills-row" role="group" aria-label="Filter by detected review language"></div>
+            <div class="lang-pills-row" id="lang-pills-row" role="group" aria-label="Filter by detected review language" data-i18n-aria-label="filters.langGroupAria"></div>
           </div>
 
           <div class="filter-group">
-            <label class="filter-label" for="select-min-rating">Minimum Score</label>
+            <label class="filter-label" for="select-min-rating" data-i18n="filters.minRatingLabel">Minimum Score</label>
             <select id="select-min-rating" class="control-select">
-              <option value="5">5.0 only (Top score)</option>
-              <option value="4">4.0 and above</option>
-              <option value="3">3.0 and above</option>
-              <option value="1">All ratings (1.0+)</option>
+              <option value="5" data-i18n="filters.minRating5">5.0 only (Top score)</option>
+              <option value="4" data-i18n="filters.minRating4">4.0 and above</option>
+              <option value="3" data-i18n="filters.minRating3">3.0 and above</option>
+              <option value="1" data-i18n="filters.minRating1">All ratings (1.0+)</option>
             </select>
           </div>
 
           <div class="filter-group">
-            <label class="filter-label" for="select-date-preset">When Written</label>
+            <label class="filter-label" for="select-date-preset" data-i18n="filters.datePresetLabel">When Written</label>
             <select id="select-date-preset" class="control-select">
-              <option value="all">All time</option>
-              <option value="30d">Last 30 days</option>
-              <option value="6m">Last 6 months</option>
-              <option value="12m">Last 12 months</option>
-              <option value="custom">Custom date range</option>
+              <option value="all" data-i18n="filters.dateAll">All time</option>
+              <option value="30d" data-i18n="filters.date30d">Last 30 days</option>
+              <option value="6m" data-i18n="filters.date6m">Last 6 months</option>
+              <option value="12m" data-i18n="filters.date12m">Last 12 months</option>
+              <option value="custom" data-i18n="filters.dateCustom">Custom date range</option>
             </select>
           </div>
 
           <div class="filter-group custom-dates-row" id="custom-dates-row" hidden>
             <div>
-              <label class="filter-label" for="input-date-from">From</label>
+              <label class="filter-label" for="input-date-from" data-i18n="filters.dateFrom">From</label>
               <input type="date" id="input-date-from" class="control-input" />
             </div>
             <div>
-              <label class="filter-label" for="input-date-to">To</label>
+              <label class="filter-label" for="input-date-to" data-i18n="filters.dateTo">To</label>
               <input type="date" id="input-date-to" class="control-input" />
             </div>
           </div>
 
           <div class="filter-group full-span">
-            <label class="filter-label" for="select-ranking-preset">Sort Order</label>
+            <label class="filter-label" for="select-ranking-preset" data-i18n="filters.sortOrderLabel">Sort Order</label>
             <select id="select-ranking-preset" class="control-select">
-              <option value="most_recent">Most Recent First (Offline)</option>
-              <option value="highest_rated">Highest Rated First (Offline)</option>
-              <option value="best_overall">AI: Best Written Overall — by Language (Jev)</option>
-              <option value="short_punchy">AI: Short &amp; Punchy Quotes — by Language (Jev)</option>
-              <option value="detailed_stories">AI: Detailed Customer Stories — by Language (Jev)</option>
+              <option value="most_recent" data-i18n="filters.sortRecent">Most Recent First (Offline)</option>
+              <option value="highest_rated" data-i18n="filters.sortHighest">Highest Rated First (Offline)</option>
+              <option value="best_overall" data-i18n="filters.sortBestOverall">AI: Best Written Overall — by Language (Jev)</option>
+              <option value="short_punchy" data-i18n="filters.sortShortPunchy">AI: Short &amp; Punchy Quotes — by Language (Jev)</option>
+              <option value="detailed_stories" data-i18n="filters.sortDetailed">AI: Detailed Customer Stories — by Language (Jev)</option>
             </select>
           </div>
 
           <div class="filter-group full-span">
             <details class="ai-optional-disclosure" id="details-ai-panel">
-              <summary>Optional AI Quality Ranking &amp; Query Tester (Jev)</summary>
+              <summary data-i18n="filters.aiSummary">Optional AI Quality Ranking &amp; Query Tester (Jev)</summary>
               <div class="ai-panel-body">
-                <p class="helper-caption">
+                <p class="helper-caption" data-i18n="filters.aiCaption">
                   Completely optional: small shops can read &amp; check reviews manually. When activated, Jev scores writing clarity, specificity, and warmth—scoped by language.
                 </p>
                 <div class="ai-panel-actions">
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-run-jev">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-run-jev" data-i18n="filters.runJev">
                     Rank with Jev AI
                   </button>
-                  <button type="button" class="btn btn-outline btn-sm" id="btn-open-jev-tester">
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-open-jev-tester" data-i18n="filters.openTester">
                     Test AI Queries
                   </button>
                 </div>
@@ -143,8 +152,10 @@
                     class="control-input"
                     placeholder="Optional specialty boost (e.g. handmade pasta)"
                     aria-label="Specialty boost phrase for Jev decision model"
+                    data-i18n-placeholder="filters.specialtyPlaceholder"
+                    data-i18n-aria-label="filters.specialtyAria"
                   />
-                  <button type="button" class="btn btn-outline btn-sm" id="btn-apply-specialty">Apply</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-apply-specialty" data-i18n="filters.applySpecialty">Apply</button>
                 </div>
               </div>
             </details>
@@ -155,21 +166,21 @@
       <!-- SELECTED & MANUALLY ORDERED REVIEWS -->
       <div class="pane-card selected-list-card">
         <div class="card-header-row">
-          <h2>2. Highlighted on This Page (<span id="selected-count-badge">0</span>)</h2>
+          <h2><span data-i18n="selected.headingPrefix">2. Highlighted on This Page</span> (<span id="selected-count-badge">0</span>)</h2>
           <div class="quick-pick-btns">
-            <button type="button" class="btn btn-xs btn-secondary" id="btn-pick-top4" title="Replace selection with top 4 ranked reviews">Pick Top 4</button>
-            <button type="button" class="btn btn-xs btn-ghost" id="btn-clear-selected">Clear</button>
+            <button type="button" class="btn btn-xs btn-secondary" id="btn-pick-top4" title="Replace selection with top 4 ranked reviews" data-i18n="selected.pickTop4" data-i18n-title="selected.pickTop4Title">Pick Top 4</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="btn-clear-selected" data-i18n="selected.clear">Clear</button>
           </div>
         </div>
-        <p class="helper-caption">Use ↑ / ↓ to reorder how reviews appear on your single-page display.</p>
+        <p class="helper-caption" data-i18n="selected.caption">Use ↑ / ↓ to reorder how reviews appear on your single-page display.</p>
         <ul class="review-list selected-reviews-ul" id="selected-reviews-list"></ul>
       </div>
 
       <!-- RANKED CANDIDATE POOL -->
       <div class="pane-card candidates-list-card">
         <div class="card-header-row">
-          <h2>3. Matching Reviews (<span id="candidate-count-badge">0</span>)</h2>
-          <span class="helper-caption" id="source-caption">Demo Sample Dataset</span>
+          <h2><span data-i18n="candidates.headingPrefix">3. Matching Reviews</span> (<span id="candidate-count-badge">0</span>)</h2>
+          <span class="helper-caption" id="source-caption" data-i18n="backend.sourceDemo">Demo Sample Dataset</span>
         </div>
         <ul class="review-list candidate-reviews-ul" id="candidate-reviews-list"></ul>
       </div>
@@ -179,56 +190,56 @@
     <section class="right-pane" aria-labelledby="preview-heading">
       <div class="pane-card layout-toolbar-card">
         <div class="toolbar-top-row">
-          <h2 id="preview-heading">Single-Page Display &amp; Export</h2>
-          <div class="preview-mode-switch" role="group" aria-label="Preview sheet selector">
-            <button type="button" class="seg-btn active" id="btn-view-poster" aria-pressed="true">Main Review Page</button>
-            <button type="button" class="seg-btn" id="btn-view-qrcard" aria-pressed="false">Separate QR Card</button>
+          <h2 id="preview-heading" data-i18n="preview.heading">Single-Page Display &amp; Export</h2>
+          <div class="preview-mode-switch" role="group" aria-label="Preview sheet selector" data-i18n-aria-label="preview.modeGroupAria">
+            <button type="button" class="seg-btn active" id="btn-view-poster" aria-pressed="true" data-i18n="preview.modePoster">Main Review Page</button>
+            <button type="button" class="seg-btn" id="btn-view-qrcard" aria-pressed="false" data-i18n="preview.modeQr">Separate QR Card</button>
           </div>
         </div>
 
         <div class="layout-controls-grid">
           <div class="ctrl-item">
-            <label class="filter-label" for="select-template">Template</label>
+            <label class="filter-label" for="select-template" data-i18n="layout.template">Template</label>
             <select id="select-template" class="control-select">
-              <option value="classic_grid">Classic Top-Header Grid</option>
-              <option value="split_sidebar">Split Sidebar Showcase</option>
-              <option value="spotlight_hero">Spotlight Hero + Grid</option>
+              <option value="classic_grid" data-i18n="layout.templateClassic">Classic Top-Header Grid</option>
+              <option value="split_sidebar" data-i18n="layout.templateSidebar">Split Sidebar Showcase</option>
+              <option value="spotlight_hero" data-i18n="layout.templateSpotlight">Spotlight Hero + Grid</option>
             </select>
           </div>
 
           <div class="ctrl-item">
-            <label class="filter-label" for="select-page-format">Format</label>
+            <label class="filter-label" for="select-page-format" data-i18n="layout.format">Format</label>
             <select id="select-page-format" class="control-select">
-              <option value="a4">A4 Print (210 × 297 mm)</option>
-              <option value="letter">US Letter Print</option>
-              <option value="screen">Digital Screen (16:9 / 9:16)</option>
+              <option value="a4" data-i18n="layout.formatA4">A4 Print (210 × 297 mm)</option>
+              <option value="letter" data-i18n="layout.formatLetter">US Letter Print</option>
+              <option value="screen" data-i18n="layout.formatScreen">Digital Screen (16:9 / 9:16)</option>
             </select>
           </div>
 
           <div class="ctrl-item">
-            <label class="filter-label" for="select-orientation">Orientation</label>
+            <label class="filter-label" for="select-orientation" data-i18n="layout.orientation">Orientation</label>
             <select id="select-orientation" class="control-select">
-              <option value="portrait">Portrait</option>
-              <option value="landscape">Landscape</option>
+              <option value="portrait" data-i18n="layout.orientationPortrait">Portrait</option>
+              <option value="landscape" data-i18n="layout.orientationLandscape">Landscape</option>
             </select>
           </div>
 
           <div class="ctrl-item">
-            <label class="filter-label" for="select-header-size">Score Header Size</label>
+            <label class="filter-label" for="select-header-size" data-i18n="layout.headerSize">Score Header Size</label>
             <select id="select-header-size" class="control-select">
-              <option value="compact">Compact (S)</option>
-              <option value="standard">Standard (M)</option>
-              <option value="large">Large (L)</option>
-              <option value="hero">Hero Banner (XL)</option>
+              <option value="compact" data-i18n="layout.headerCompact">Compact (S)</option>
+              <option value="standard" data-i18n="layout.headerStandard">Standard (M)</option>
+              <option value="large" data-i18n="layout.headerLarge">Large (L)</option>
+              <option value="hero" data-i18n="layout.headerHero">Hero Banner (XL)</option>
             </select>
           </div>
 
           <div class="ctrl-item font-ctrl-span">
             <div class="font-label-row">
-              <label class="filter-label" for="range-font-pt">Review Font Size</label>
+              <label class="filter-label" for="range-font-pt" data-i18n="layout.fontSize">Review Font Size</label>
               <label class="inline-check">
                 <input type="checkbox" id="check-auto-fit" checked />
-                <span>Auto-Fit 1 Page</span>
+                <span data-i18n="layout.autoFit">Auto-Fit 1 Page</span>
               </label>
             </div>
             <div class="slider-with-readout">
@@ -240,15 +251,15 @@
           <div class="ctrl-item toggles-span">
             <label class="inline-check">
               <input type="checkbox" id="check-show-qr" checked />
-              <span>Show QR on main page</span>
+              <span data-i18n="layout.showQr">Show QR on main page</span>
             </label>
             <label class="inline-check">
               <input type="checkbox" id="check-owner-replies" />
-              <span>Include owner replies</span>
+              <span data-i18n="layout.ownerReplies">Include owner replies</span>
             </label>
             <label class="inline-check" id="wrap-google-trans">
               <input type="checkbox" id="check-google-trans" />
-              <span>Show "Translated by Google" when available</span>
+              <span data-i18n="layout.googleTrans">Show "Translated by Google" when available</span>
             </label>
           </div>
         </div>
@@ -256,21 +267,21 @@
         <!-- LIVE SINGLE-PAGE FIT & EXPORT BAR -->
         <div class="export-action-bar">
           <div class="fit-status-pill ok" id="fit-status-pill">
-            <span id="fit-status-text">Fits on 1 page (Auto-Fit)</span>
+            <span id="fit-status-text"></span>
           </div>
 
           <div class="export-buttons">
-            <button type="button" class="btn btn-primary" id="btn-export-poster-pdf">Export Page PDF</button>
-            <button type="button" class="btn btn-secondary" id="btn-export-poster-svg">Export Page SVG</button>
-            <button type="button" class="btn btn-outline" id="btn-export-qr-pdf" title="Print the 'Add your review' QR card separately">Export QR Card PDF</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-export-qr-svg" title="Export separate vector QR card as SVG">QR SVG</button>
+            <button type="button" class="btn btn-primary" id="btn-export-poster-pdf" data-i18n="export.posterPdf">Export Page PDF</button>
+            <button type="button" class="btn btn-secondary" id="btn-export-poster-svg" data-i18n="export.posterSvg">Export Page SVG</button>
+            <button type="button" class="btn btn-outline" id="btn-export-qr-pdf" title="Print the 'Add your review' QR card separately" data-i18n="export.qrPdf" data-i18n-title="export.qrPdfTitle">Export QR Card PDF</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-export-qr-svg" title="Export separate vector QR card as SVG" data-i18n="export.qrSvg" data-i18n-title="export.qrSvgTitle">QR SVG</button>
           </div>
         </div>
       </div>
 
       <!-- 100% WYSIWYG VECTOR SVG STAGE (SCALED TO FIT VIEWPORT, NO SCROLLING ON POSTER) -->
       <div class="preview-stage-wrapper" id="preview-stage-wrapper">
-        <div class="svg-sheet-frame" id="svg-sheet-frame" aria-label="Live single-page vector poster preview"></div>
+        <div class="svg-sheet-frame" id="svg-sheet-frame" aria-label="Live single-page vector poster preview" data-i18n-aria-label="preview.stageAria"></div>
       </div>
     </section>
   </main>
@@ -278,7 +289,7 @@
   <!-- TOAST BANNER -->
   <div class="toast-banner" id="toast-banner" role="status" aria-live="polite" hidden>
     <span id="toast-text"></span>
-    <button type="button" class="btn btn-xs btn-secondary" id="btn-toast-open-folder" hidden>Open Exports Folder</button>
+    <button type="button" class="btn btn-xs btn-secondary" id="btn-toast-open-folder" hidden data-i18n="export.openFolder">Open Exports Folder</button>
   </div>
 
   <!-- MODAL 1: "?" DEMO MODE GUIDE & CONNECT REAL STORE REVIEWS -->
@@ -287,17 +298,17 @@
       <div class="modal-header">
         <div>
           <span class="modal-eyebrow" id="guide-platform-eyebrow">Google Maps</span>
-          <h1 id="dialog-guide-title">Exit Demo Mode &amp; Load Your Real Store Reviews</h1>
+          <h1 id="dialog-guide-title" data-i18n="guide.title">Exit Demo Mode &amp; Load Your Real Store Reviews</h1>
         </div>
         <form method="dialog">
-          <button type="submit" class="icon-close-btn" aria-label="Close guide">✕</button>
+          <button type="submit" class="icon-close-btn" aria-label="Close guide" data-i18n-aria-label="guide.closeAria">✕</button>
         </form>
       </div>
 
       <div class="modal-body">
         <div class="callout-box">
-          <strong>Why does Demo Mode have a watermark?</strong>
-          <p>
+          <strong data-i18n="guide.calloutTitle">Why does Demo Mode have a watermark?</strong>
+          <p data-i18n-html="guide.calloutBodyHtml">
             Public scraping of Google Maps and Tripadvisor is restricted, and standard public map widgets only return 5 sample reviews.
             In <strong>Demo Mode</strong>, MyBestReviews uses sample reviews with a visible watermark so you can test layouts freely.
             As the <strong>verified business owner</strong>, connect your real reviews below to remove the watermark permanently.
@@ -308,58 +319,58 @@
         <div id="guide-panel-google">
           <div class="method-cards-grid">
             <div class="method-card recommended-card">
-              <div class="method-badge">Recommended · Works Today in 2 Minutes</div>
-              <h2>Option A: Official Google Takeout Export (.zip or reviews.json)</h2>
-              <p>
+              <div class="method-badge" data-i18n="guide.gA.badge">Recommended · Works Today in 2 Minutes</div>
+              <h2 data-i18n="guide.gA.title">Option A: Official Google Takeout Export (.zip or reviews.json)</h2>
+              <p data-i18n-html="guide.gA.descHtml">
                 Every verified Google Business Profile owner can export <strong>all</strong> of their historical reviews immediately for free—without waiting for Google Cloud API quota approval!
               </p>
               <ol class="steps-ol">
-                <li>Sign into <a href="https://takeout.google.com/" target="_blank" rel="noopener">takeout.google.com</a> with your business owner Google account.</li>
-                <li>Click <strong>Deselect all</strong>, then scroll down and check only <strong>Google Business Profile</strong>.</li>
-                <li>Click <strong>Next step → Create export</strong> and download the <code>.zip</code> file when ready.</li>
-                <li>Select that <code>.zip</code> file (or extracted <code>reviews.json</code>) below!</li>
+                <li data-i18n-html="guide.gA.step1Html">Sign into <a href="https://takeout.google.com/" target="_blank" rel="noopener">takeout.google.com</a> with your business owner Google account.</li>
+                <li data-i18n-html="guide.gA.step2Html">Click <strong>Deselect all</strong>, then scroll down and check only <strong>Google Business Profile</strong>.</li>
+                <li data-i18n-html="guide.gA.step3Html">Click <strong>Next step → Create export</strong> and download the <code>.zip</code> file when ready.</li>
+                <li data-i18n-html="guide.gA.step4Html">Select that <code>.zip</code> file (or extracted <code>reviews.json</code>) below!</li>
               </ol>
 
               <div class="form-stack">
-                <label class="field-label" for="input-gtakeout-store">Store Display Name (optional override)</label>
-                <input type="text" id="input-gtakeout-store" class="control-input" placeholder="Auto-detected from Google Takeout" />
+                <label class="field-label" for="input-gtakeout-store" data-i18n="guide.gA.storeLabel">Store Display Name (optional override)</label>
+                <input type="text" id="input-gtakeout-store" class="control-input" placeholder="Auto-detected from Google Takeout" data-i18n-placeholder="guide.gA.storePlaceholder" />
 
-                <label class="field-label" for="input-gtakeout-qr">"Write a Review" QR Link (from your Google Business Profile → Ask for reviews)</label>
+                <label class="field-label" for="input-gtakeout-qr" data-i18n="guide.gA.qrLabel">"Write a Review" QR Link (from your Google Business Profile → Ask for reviews)</label>
                 <input type="url" id="input-gtakeout-qr" class="control-input" placeholder="https://g.page/r/YourShopCode/review" />
 
-                <label class="field-label" for="file-gtakeout">Select Google Takeout <code>.zip</code> or <code>reviews.json</code></label>
+                <label class="field-label" for="file-gtakeout" data-i18n-html="guide.gA.fileLabelHtml">Select Google Takeout <code>.zip</code> or <code>reviews.json</code></label>
                 <input type="file" id="file-gtakeout" accept=".zip,.json,application/zip,application/json" class="control-file" />
 
-                <button type="button" class="btn btn-primary" id="btn-import-gtakeout">Import Official Google Takeout &amp; Exit Demo Mode</button>
+                <button type="button" class="btn btn-primary" id="btn-import-gtakeout" data-i18n="guide.gA.submit">Import Official Google Takeout &amp; Exit Demo Mode</button>
               </div>
             </div>
 
             <div class="method-card">
-              <div class="method-badge neutral">Advanced · Live Direct API Sync</div>
-              <h2>Option B: Google Business Profile OAuth 2.0 API</h2>
-              <p>
+              <div class="method-badge neutral" data-i18n="guide.gB.badge">Advanced · Live Direct API Sync</div>
+              <h2 data-i18n="guide.gB.title">Option B: Google Business Profile OAuth 2.0 API</h2>
+              <p data-i18n-html="guide.gB.descHtml">
                 Connect directly to Google's <code>accounts.locations.reviews.list</code> endpoint for 1-click live refresh.
               </p>
               <details class="guide-accordion" name="google-api-help">
-                <summary>How to request Google Business Profile API quota approval</summary>
+                <summary data-i18n="guide.gB.accordionSummary">How to request Google Business Profile API quota approval</summary>
                 <div class="accordion-content">
                   <ul>
-                    <li>Your Google Business Profile must be verified for <strong>60+ days</strong> and list a website.</li>
-                    <li>Create a project in <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> (new projects default to <code>0 QPM</code> quota).</li>
-                    <li>Submit Google's <em>Business Profile API Access Request</em> form with your Cloud Project Number.</li>
-                    <li>Once approved, enable <em>My Business Account Management API</em> &amp; <em>Business Information API</em>, create an <strong>OAuth 2.0 Desktop Client ID</strong>, and enter it below.</li>
+                    <li data-i18n-html="guide.gB.li1Html">Your Google Business Profile must be verified for <strong>60+ days</strong> and list a website.</li>
+                    <li data-i18n-html="guide.gB.li2Html">Create a project in <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> (new projects default to <code>0 QPM</code> quota).</li>
+                    <li data-i18n-html="guide.gB.li3Html">Submit Google's <em>Business Profile API Access Request</em> form with your Cloud Project Number.</li>
+                    <li data-i18n-html="guide.gB.li4Html">Once approved, enable <em>My Business Account Management API</em> &amp; <em>Business Information API</em>, create an <strong>OAuth 2.0 Desktop Client ID</strong>, and enter it below.</li>
                   </ul>
                 </div>
               </details>
 
               <div class="form-stack">
-                <label class="field-label" for="input-goauth-cid">OAuth Desktop Client ID</label>
+                <label class="field-label" for="input-goauth-cid" data-i18n="guide.gB.cidLabel">OAuth Desktop Client ID</label>
                 <input type="text" id="input-goauth-cid" class="control-input" placeholder="123456789-abc.apps.googleusercontent.com" />
 
-                <label class="field-label" for="input-goauth-secret">OAuth Client Secret</label>
+                <label class="field-label" for="input-goauth-secret" data-i18n="guide.gB.secretLabel">OAuth Client Secret</label>
                 <input type="password" id="input-goauth-secret" class="control-input" placeholder="GOCSPX-..." />
 
-                <button type="button" class="btn btn-secondary" id="btn-connect-goauth">Sign in with Google &amp; Sync All Reviews</button>
+                <button type="button" class="btn btn-secondary" id="btn-connect-goauth" data-i18n="guide.gB.submit">Sign in with Google &amp; Sync All Reviews</button>
               </div>
             </div>
           </div>
@@ -369,45 +380,45 @@
         <div id="guide-panel-tripadvisor" hidden>
           <div class="method-cards-grid">
             <div class="method-card recommended-card">
-              <div class="method-badge">Official Self-Serve API · Free Tier</div>
-              <h2>Option A: Tripadvisor Content API (Multi-Language Sync)</h2>
-              <p>
+              <div class="method-badge" data-i18n="guide.taA.badge">Official Self-Serve API · Free Tier</div>
+              <h2 data-i18n="guide.taA.title">Option A: Tripadvisor Content API (Multi-Language Sync)</h2>
+              <p data-i18n-html="guide.taA.descHtml">
                 Tripadvisor's free official Content API grants instant keys (5,000 calls/month) and returns your live bubble rating, total review count, and up to <strong>5 official reviews per language</strong> (e.g. 5 English + 5 Italian + 5 French + 5 German + 5 Spanish).
               </p>
               <ol class="steps-ol">
-                <li>Create a free developer key at <a href="https://www.tripadvisor.com/developers" target="_blank" rel="noopener">tripadvisor.com/developers</a>.</li>
-                <li>Paste your API key and your shop's Tripadvisor URL (containing <code>-d1234567-</code>) below.</li>
+                <li data-i18n-html="guide.taA.step1Html">Create a free developer key at <a href="https://www.tripadvisor.com/developers" target="_blank" rel="noopener">tripadvisor.com/developers</a>.</li>
+                <li data-i18n-html="guide.taA.step2Html">Paste your API key and your shop's Tripadvisor URL (containing <code>-d1234567-</code>) below.</li>
               </ol>
 
               <div class="form-stack">
-                <label class="field-label" for="input-ta-key">Tripadvisor Content API Key</label>
-                <input type="password" id="input-ta-key" class="control-input" placeholder="Paste Tripadvisor API Key" />
+                <label class="field-label" for="input-ta-key" data-i18n="guide.taA.keyLabel">Tripadvisor Content API Key</label>
+                <input type="password" id="input-ta-key" class="control-input" placeholder="Paste Tripadvisor API Key" data-i18n-placeholder="guide.taA.keyPlaceholder" />
 
-                <label class="field-label" for="input-ta-loc">Your Store's Tripadvisor URL or Numeric Location ID</label>
+                <label class="field-label" for="input-ta-loc" data-i18n="guide.taA.locLabel">Your Store's Tripadvisor URL or Numeric Location ID</label>
                 <input type="text" id="input-ta-loc" class="control-input" placeholder="https://www.tripadvisor.com/Restaurant_Review-g...-d1948273-Reviews-..." />
 
-                <button type="button" class="btn btn-primary" id="btn-sync-ta-api">Fetch Official Tripadvisor Reviews &amp; Exit Demo Mode</button>
+                <button type="button" class="btn btn-primary" id="btn-sync-ta-api" data-i18n="guide.taA.submit">Fetch Official Tripadvisor Reviews &amp; Exit Demo Mode</button>
               </div>
             </div>
 
             <div class="method-card">
-              <div class="method-badge neutral">Full Historical Archive</div>
-              <h2>Option B: Import Read-Only JSON or CSV Review Archive</h2>
-              <p>
+              <div class="method-badge neutral" data-i18n="guide.taB.badge">Full Historical Archive</div>
+              <h2 data-i18n="guide.taB.title">Option B: Import Read-Only JSON or CSV Review Archive</h2>
+              <p data-i18n="guide.taB.desc">
                 Because Tripadvisor's official API caps at 5 reviews per language, you can also import a larger historical JSON or CSV export from your Management Center or review archive tool. Reviews remain strictly read-only after import.
               </p>
 
               <div class="form-stack">
-                <label class="field-label" for="input-tafile-store">Store Display Name</label>
-                <input type="text" id="input-tafile-store" class="control-input" placeholder="e.g. Osteria Belvedere" />
+                <label class="field-label" for="input-tafile-store" data-i18n="guide.taB.storeLabel">Store Display Name</label>
+                <input type="text" id="input-tafile-store" class="control-input" placeholder="e.g. Osteria Belvedere" data-i18n-placeholder="guide.taB.storePlaceholder" />
 
-                <label class="field-label" for="input-tafile-qr">"Write a Review" QR Link</label>
+                <label class="field-label" for="input-tafile-qr" data-i18n="guide.taB.qrLabel">"Write a Review" QR Link</label>
                 <input type="url" id="input-tafile-qr" class="control-input" placeholder="https://www.tripadvisor.com/UserReviewEdit-d..." />
 
-                <label class="field-label" for="file-ta-export">Select JSON or CSV Review Export</label>
+                <label class="field-label" for="file-ta-export" data-i18n="guide.taB.fileLabel">Select JSON or CSV Review Export</label>
                 <input type="file" id="file-ta-export" accept=".json,.csv,application/json,text/csv" class="control-file" />
 
-                <button type="button" class="btn btn-secondary" id="btn-import-ta-file">Import Archive &amp; Exit Demo Mode</button>
+                <button type="button" class="btn btn-secondary" id="btn-import-ta-file" data-i18n="guide.taB.submit">Import Archive &amp; Exit Demo Mode</button>
               </div>
             </div>
           </div>
@@ -420,24 +431,24 @@
   <dialog id="dialog-store" closedby="any" aria-labelledby="dialog-store-title">
     <div class="modal-shell">
       <div class="modal-header">
-        <h1 id="dialog-store-title">Store Profile &amp; QR Code Settings</h1>
+        <h1 id="dialog-store-title" data-i18n="store.title">Store Profile &amp; QR Code Settings</h1>
         <form method="dialog">
-          <button type="submit" class="icon-close-btn" aria-label="Close settings">✕</button>
+          <button type="submit" class="icon-close-btn" aria-label="Close settings" data-i18n-aria-label="store.closeAria">✕</button>
         </form>
       </div>
 
       <div class="modal-body form-stack">
-        <label class="field-label" for="input-store-name">Store Name on Poster</label>
+        <label class="field-label" for="input-store-name" data-i18n="store.nameLabel">Store Name on Poster</label>
         <input type="text" id="input-store-name" class="control-input" autofocus />
 
-        <label class="field-label" for="input-store-subtitle">Subtitle / Category / Address Line</label>
-        <input type="text" id="input-store-subtitle" class="control-input" placeholder="e.g. Artisan Bakery · Via Roma 14" />
+        <label class="field-label" for="input-store-subtitle" data-i18n="store.subtitleLabel">Subtitle / Category / Address Line</label>
+        <input type="text" id="input-store-subtitle" class="control-input" placeholder="e.g. Artisan Bakery · Via Roma 14" data-i18n-placeholder="store.subtitlePlaceholder" />
 
-        <label class="field-label" for="input-store-qr">Direct "Add Your Review" QR Code URL</label>
+        <label class="field-label" for="input-store-qr" data-i18n="store.qrLabel">Direct "Add Your Review" QR Code URL</label>
         <input type="url" id="input-store-qr" class="control-input" placeholder="https://..." />
-        <p class="helper-caption">Encoded into both the main poster QR and the separate printable counter QR card.</p>
+        <p class="helper-caption" data-i18n="store.qrCaption">Encoded into both the main poster QR and the separate printable counter QR card.</p>
 
-        <label class="field-label" for="select-poster-locale">Global Poster Label Language ("Based on N reviews", QR prompt, dates)</label>
+        <label class="field-label" for="select-poster-locale" data-i18n="store.posterLocaleLabel">Poster Label Language (printed headings, "Based on N reviews", QR prompt, dates)</label>
         <select id="select-poster-locale" class="control-select">
           <option value="en">English</option>
           <option value="it">Italiano</option>
@@ -449,18 +460,18 @@
         </select>
 
         <div class="mode-switch-box" id="mode-switch-box">
-          <label class="field-label" for="select-store-mode">Data Source Mode</label>
+          <label class="field-label" for="select-store-mode" data-i18n="store.modeLabel">Data Source Mode</label>
           <select id="select-store-mode" class="control-select">
-            <option value="demo">Demo Mode (Sample reviews + watermark)</option>
+            <option value="demo" data-i18n="store.modeDemo">Demo Mode (Sample reviews + watermark)</option>
             <option value="live">Verified Live Store Reviews (No watermark)</option>
           </select>
         </div>
 
         <div class="modal-footer-btns">
           <form method="dialog">
-            <button type="submit" class="btn btn-ghost">Cancel</button>
+            <button type="submit" class="btn btn-ghost" data-i18n="store.cancel">Cancel</button>
           </form>
-          <button type="button" class="btn btn-primary" id="btn-save-store">Save Store Settings</button>
+          <button type="button" class="btn btn-primary" id="btn-save-store" data-i18n="store.save">Save Store Settings</button>
         </div>
       </div>
     </div>
@@ -470,39 +481,40 @@
   <dialog id="dialog-activation" closedby="any" aria-labelledby="dialog-activation-title">
     <div class="modal-shell">
       <div class="modal-header">
-        <h1 id="dialog-activation-title">AI Review Ranking Activation</h1>
+        <h1 id="dialog-activation-title" data-i18n="act.title">AI Review Ranking Activation</h1>
         <form method="dialog">
-          <button type="submit" class="icon-close-btn" aria-label="Close activation dialog">✕</button>
+          <button type="submit" class="icon-close-btn" aria-label="Close activation dialog" data-i18n-aria-label="act.closeAria">✕</button>
         </form>
       </div>
 
       <div class="modal-body form-stack">
         <div class="activation-status-banner" id="activation-modal-banner"></div>
 
-        <label class="field-label" for="input-activation-code">Enter Your Family / App Activation Code</label>
+        <label class="field-label" for="input-activation-code" data-i18n="act.codeLabel">Enter Your Family / App Activation Code</label>
         <input
           type="password"
           id="input-activation-code"
           class="control-input"
           placeholder="e.g. NONNA-BAKERY-2026"
+          data-i18n-placeholder="act.codePlaceholder"
           autofocus
         />
-        <button type="button" class="btn btn-primary" id="btn-unlock-code">Activate with Code</button>
+        <button type="button" class="btn btn-primary" id="btn-unlock-code" data-i18n="act.unlockBtn">Activate with Code</button>
 
         <details class="guide-accordion">
-          <summary>Or use your own personal OpenRouter API key</summary>
+          <summary data-i18n="act.personalSummary">Or use your own personal OpenRouter API key</summary>
           <div class="accordion-content form-stack">
-            <label class="field-label" for="input-personal-orkey">OpenRouter API Key (<code>typesafe/jev-1.14</code>)</label>
+            <label class="field-label" for="input-personal-orkey" data-i18n-html="act.personalLabelHtml">OpenRouter API Key (<code>typesafe/jev-1.14</code>)</label>
             <input type="password" id="input-personal-orkey" class="control-input" placeholder="sk-or-v1-..." />
-            <button type="button" class="btn btn-secondary" id="btn-save-personal-key">Save Personal Key</button>
+            <button type="button" class="btn btn-secondary" id="btn-save-personal-key" data-i18n="act.savePersonalBtn">Save Personal Key</button>
           </div>
         </details>
 
         <div class="modal-footer-btns">
-          <button type="button" class="btn btn-outline btn-sm" id="btn-open-tester-from-act">Open Query Tester</button>
-          <button type="button" class="btn btn-ghost danger-text" id="btn-clear-activation" hidden>Deactivate / Lock Key</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-open-tester-from-act" data-i18n="act.openTester">Open Query Tester</button>
+          <button type="button" class="btn btn-ghost danger-text" id="btn-clear-activation" hidden data-i18n="act.deactivate">Deactivate / Lock Key</button>
           <form method="dialog">
-            <button type="submit" class="btn btn-ghost">Close</button>
+            <button type="submit" class="btn btn-ghost" data-i18n="act.close">Close</button>
           </form>
         </div>
       </div>
@@ -514,23 +526,23 @@
     <div class="modal-shell wide-modal">
       <div class="modal-header">
         <div>
-          <span class="modal-eyebrow">Query Playground (Stateless · Does Not Edit Reviews)</span>
-          <h1 id="dialog-jev-tester-title">Test Language Detection &amp; All Jev Decision Queries</h1>
+          <span class="modal-eyebrow" data-i18n="tester.eyebrow">Query Playground (Stateless · Does Not Edit Reviews)</span>
+          <h1 id="dialog-jev-tester-title" data-i18n="tester.title">Test Language Detection &amp; All Jev Decision Queries</h1>
         </div>
         <form method="dialog">
-          <button type="submit" class="icon-close-btn" aria-label="Close query tester">✕</button>
+          <button type="submit" class="icon-close-btn" aria-label="Close query tester" data-i18n-aria-label="tester.closeAria">✕</button>
         </form>
       </div>
 
       <div class="modal-body form-stack">
         <div class="tester-source-bar">
-          <div class="preview-mode-switch" role="group" aria-label="Test input source">
-            <button type="button" class="seg-btn active" id="btn-tester-mode-custom" aria-pressed="true">Paste Arbitrary Text</button>
-            <button type="button" class="seg-btn" id="btn-tester-mode-review" aria-pressed="false">Pick Existing Review</button>
+          <div class="preview-mode-switch" role="group" aria-label="Test input source" data-i18n-aria-label="tester.sourceGroupAria">
+            <button type="button" class="seg-btn active" id="btn-tester-mode-custom" aria-pressed="true" data-i18n="tester.modeCustom">Paste Arbitrary Text</button>
+            <button type="button" class="seg-btn" id="btn-tester-mode-review" aria-pressed="false" data-i18n="tester.modeReview">Pick Existing Review</button>
           </div>
 
           <div class="tester-rating-wrap">
-            <label class="filter-label inline-lbl" for="select-tester-rating">Rating</label>
+            <label class="filter-label inline-lbl" for="select-tester-rating" data-i18n="tester.ratingLabel">Rating</label>
             <select id="select-tester-rating" class="control-select compact-select">
               <option value="5">5.0</option>
               <option value="4">4.0</option>
@@ -542,22 +554,23 @@
         </div>
 
         <div id="tester-review-picker-wrap" hidden>
-          <label class="field-label" for="select-tester-review">Choose a review from this store</label>
+          <label class="field-label" for="select-tester-review" data-i18n="tester.reviewPickerLabel">Choose a review from this store</label>
           <select id="select-tester-review" class="control-select"></select>
         </div>
 
         <div>
-          <label class="field-label" for="textarea-tester-input">Review Text to Test (paste any language or Google "(Translated by Google)" text)</label>
+          <label class="field-label" for="textarea-tester-input" data-i18n="tester.inputLabel">Review Text to Test (paste any language or Google "(Translated by Google)" text)</label>
           <textarea
             id="textarea-tester-input"
             class="control-input tester-textarea"
             rows="4"
             placeholder="Paste any customer review text here to test offline language detection and all Jev decision queries..."
+            data-i18n-placeholder="tester.inputPlaceholder"
           ></textarea>
         </div>
 
         <div class="tester-offline-strip" id="tester-offline-strip">
-          <span>Offline Language Detection: <strong id="tester-lang-readout">—</strong></span>
+          <span><span data-i18n="tester.offlinePrefix">Offline Language Detection:</span> <strong id="tester-lang-readout">—</strong></span>
           <span id="tester-trans-readout" class="helper-caption"></span>
         </div>
 
@@ -568,22 +581,24 @@
             class="control-input"
             placeholder="Optional Specialty Boost question (e.g. mentions handmade pasta or pistachio gelato)"
             aria-label="Optional specialty boost question to test"
+            data-i18n-placeholder="tester.specialtyPlaceholder"
+            data-i18n-aria-label="tester.specialtyAria"
           />
-          <button type="button" class="btn btn-primary" id="btn-tester-run">Run All Jev Queries</button>
+          <button type="button" class="btn btn-primary" id="btn-tester-run" data-i18n="tester.runBtn">Run All Jev Queries</button>
         </div>
 
         <div id="tester-results-container" class="tester-results" hidden>
           <div class="tester-presets-row" id="tester-presets-row"></div>
           <div class="tester-queries-grid" id="tester-queries-grid"></div>
           <details class="guide-accordion">
-            <summary>Inspect Raw System One Request &amp; OpenRouter Response JSON</summary>
+            <summary data-i18n="tester.rawSummary">Inspect Raw System One Request &amp; OpenRouter Response JSON</summary>
             <div class="accordion-content tester-json-grid">
               <div>
-                <span class="filter-label">Request Payload</span>
+                <span class="filter-label" data-i18n="tester.rawReq">Request Payload</span>
                 <pre class="json-pre" tabindex="0"><code id="tester-raw-req"></code></pre>
               </div>
               <div>
-                <span class="filter-label">Raw Response</span>
+                <span class="filter-label" data-i18n="tester.rawResp">Raw Response</span>
                 <pre class="json-pre" tabindex="0"><code id="tester-raw-resp"></code></pre>
               </div>
             </div>
@@ -593,6 +608,7 @@
     </div>
   </dialog>
 
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
