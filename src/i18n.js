@@ -17,7 +17,7 @@
       "header.demoModeBadge": "DEMO MODE · {store}",
       "header.liveStatusBadge": "{store} · {rating} ({count})",
       "header.guideBtnAria": "How to exit Demo Mode and load all real reviews",
-      "header.storeSettings": "Store & QR Setup",
+      "header.storeSettings": "Settings",
       "header.aiOptional": "AI Assist (Optional)",
       "header.aiActive": "AI Assist · Active ({label})",
 
@@ -161,6 +161,9 @@
       "toast.jevScored": "Jev scored {scope} ({evaluated} newly scored, {cached} cached/skipped).",
       "toast.allLanguages": "all languages",
       "toast.storeSaved": "Store settings updated.",
+      "toast.settingsSaved": "Settings saved.",
+      "toast.titleSaved": "Store title & subtitle updated.",
+      "toast.qrSaved": "QR code link updated.",
       "toast.aiActivated": "AI Ranking activated ({label}).",
       "toast.personalKeySaved": "Personal OpenRouter key saved and activated.",
       "toast.aiCleared": "AI key deactivated.",
@@ -241,8 +244,9 @@
       "guide.taB.submit": "Import Archive & Exit Demo Mode",
 
       // Modal 2: Store settings
-      "store.title": "Store Profile & QR Code Settings",
+      "store.title": "Settings",
       "store.closeAria": "Close settings",
+      "store.uiLangLabel": "Interface Language",
       "store.nameLabel": "Store Name on Poster",
       "store.subtitleLabel": "Subtitle / Category / Address Line",
       "store.subtitlePlaceholder": "e.g. Artisan Bakery · Via Roma 14",
@@ -254,7 +258,15 @@
       "store.modeLiveReady": "Verified Live Store Reviews ({count} loaded — No watermark)",
       "store.modeLiveLocked": "Verified Live Store Reviews (Import real reviews first via '?' button)",
       "store.cancel": "Cancel",
-      "store.save": "Save Store Settings",
+      "store.save": "Save Settings",
+
+      // Inline poster hover editors
+      "editTitle.heading": "Edit Store Title & Subtitle",
+      "editTitle.hoverTitle": "Edit store title and subtitle",
+      "editTitle.save": "Save",
+      "editQr.heading": "Edit QR Code Link",
+      "editQr.hoverTitle": "Edit QR code link",
+      "editQr.save": "Save",
 
       // Modal 3: Activation
       "act.title": "AI Review Ranking Activation",
@@ -325,7 +337,7 @@
       "header.demoModeBadge": "MODALITÀ DEMO · {store}",
       "header.liveStatusBadge": "{store} · {rating} ({count})",
       "header.guideBtnAria": "Come uscire dalla modalità demo e caricare le recensioni reali",
-      "header.storeSettings": "Negozio e QR",
+      "header.storeSettings": "Impostazioni",
       "header.aiOptional": "Assistente AI (Opzionale)",
       "header.aiActive": "Assistente AI · Attivo ({label})",
 
@@ -469,6 +481,9 @@
       "toast.jevScored": "Jev ha valutato {scope} ({evaluated} nuove, {cached} in cache/saltate).",
       "toast.allLanguages": "tutte le lingue",
       "toast.storeSaved": "Impostazioni del negozio aggiornate.",
+      "toast.settingsSaved": "Impostazioni salvate.",
+      "toast.titleSaved": "Titolo e sottotitolo del negozio aggiornati.",
+      "toast.qrSaved": "Link del codice QR aggiornato.",
       "toast.aiActivated": "Classifica AI attivata ({label}).",
       "toast.personalKeySaved": "Chiave OpenRouter personale salvata e attivata.",
       "toast.aiCleared": "Chiave AI disattivata.",
@@ -549,8 +564,9 @@
       "guide.taB.submit": "Importa archivio ed esci dalla demo",
 
       // Modal 2: Store settings
-      "store.title": "Profilo negozio e impostazioni codice QR",
+      "store.title": "Impostazioni",
       "store.closeAria": "Chiudi impostazioni",
+      "store.uiLangLabel": "Lingua interfaccia",
       "store.nameLabel": "Nome del negozio sul poster",
       "store.subtitleLabel": "Sottotitolo / Categoria / Indirizzo",
       "store.subtitlePlaceholder": "es. Panificio Artigianale · Via Roma 14",
@@ -562,7 +578,15 @@
       "store.modeLiveReady": "Recensioni reali verificate ({count} caricate — Nessuna filigrana)",
       "store.modeLiveLocked": "Recensioni reali verificate (Importa prima le recensioni reali tramite il pulsante '?')",
       "store.cancel": "Annulla",
-      "store.save": "Salva impostazioni negozio",
+      "store.save": "Salva impostazioni",
+
+      // Inline poster hover editors
+      "editTitle.heading": "Modifica titolo e sottotitolo",
+      "editTitle.hoverTitle": "Modifica titolo e sottotitolo del negozio",
+      "editTitle.save": "Salva",
+      "editQr.heading": "Modifica link codice QR",
+      "editQr.hoverTitle": "Modifica link del codice QR",
+      "editQr.save": "Salva",
 
       // Modal 3: Activation
       "act.title": "Attivazione classifica recensioni AI",

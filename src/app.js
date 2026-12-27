@@ -3,6 +3,7 @@
 
   const {
     t,
+    getLang,
     setLang,
     applyDom,
     onChange,
@@ -900,55 +901,105 @@
     syncTruncationControls(candUl);
   }
 
+  function buildEditHotspotEl(hotspot, scale) {
+    const isQr = hotspot.kind === "qr_url";
+    const label = isQr ? t("editQr.hoverTitle") : t("editTitle.hoverTitle");
+
+    const hit = document.createElement("div");
+    hit.className = "sheet-edit-hitbox";
+    hit.dataset.editKind = hotspot.kind;
+    hit.title = label;
+    hit.style.left = `${(hotspot.x_pt * scale).toFixed(1)}px`;
+    hit.style.top = `${(hotspot.y_pt * scale).toFixed(1)}px`;
+    hit.style.width = `${(hotspot.width_pt * scale).toFixed(1)}px`;
+    hit.style.height = `${(hotspot.height_pt * scale).toFixed(1)}px`;
+
+    const openEditor = (e) => {
+      e.stopPropagation();
+      if (isQr) {
+        openEditQrModal();
+      } else {
+        openEditStoreInfoModal();
+      }
+    };
+
+    hit.addEventListener("click", openEditor);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sheet-edit-btn";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.innerHTML =
+      '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L5.2 12.8 2 13.8l1-3.2 8.5-8.1Z"/></svg>';
+    btn.addEventListener("click", openEditor);
+
+    hit.appendChild(btn);
+    return hit;
+  }
+
   function renderPosterInteractiveOverlay() {
     const overlay = document.getElementById("poster-interactive-overlay");
     if (!overlay) return;
     overlay.replaceChildren();
 
-    if (state.previewMode !== "main_poster" || !state.workspace || !state.workspace.render) {
+    if (!state.workspace || !state.workspace.render) {
       overlay.hidden = true;
       return;
     }
 
     overlay.hidden = false;
-    const slots = state.workspace.render.card_slots || [];
+    const render = state.workspace.render;
     const scale = state.sheetScale || 1;
 
-    for (const slot of slots) {
-      const rev = state.reviewById.get(slot.review_id);
-      const author = rev ? rev.author_name : `#${slot.index + 1}`;
+    if (state.previewMode === "main_poster") {
+      const slots = render.card_slots || [];
+      for (const slot of slots) {
+        const rev = state.reviewById.get(slot.review_id);
+        const author = rev ? rev.author_name : `#${slot.index + 1}`;
 
-      const hit = document.createElement("div");
-      hit.className = "sheet-card-hitbox";
-      hit.dataset.reviewId = String(slot.review_id);
-      hit.dataset.slotIndex = String(slot.index);
-      hit.title = t("review.sheetDragTitle");
-      hit.style.left = `${(slot.x_pt * scale).toFixed(1)}px`;
-      hit.style.top = `${(slot.y_pt * scale).toFixed(1)}px`;
-      hit.style.width = `${(slot.width_pt * scale).toFixed(1)}px`;
-      hit.style.height = `${(slot.height_pt * scale).toFixed(1)}px`;
+        const hit = document.createElement("div");
+        hit.className = "sheet-card-hitbox";
+        hit.dataset.reviewId = String(slot.review_id);
+        hit.dataset.slotIndex = String(slot.index);
+        hit.title = t("review.sheetDragTitle");
+        hit.style.left = `${(slot.x_pt * scale).toFixed(1)}px`;
+        hit.style.top = `${(slot.y_pt * scale).toFixed(1)}px`;
+        hit.style.width = `${(slot.width_pt * scale).toFixed(1)}px`;
+        hit.style.height = `${(slot.height_pt * scale).toFixed(1)}px`;
 
-      const bar = document.createElement("div");
-      bar.className = "sheet-card-hover-bar";
+        const bar = document.createElement("div");
+        bar.className = "sheet-card-hover-bar";
 
-      const chip = document.createElement("span");
-      chip.className = "sheet-slot-chip";
-      chip.textContent = `#${slot.index + 1}`;
+        const chip = document.createElement("span");
+        chip.className = "sheet-slot-chip";
+        chip.textContent = `#${slot.index + 1}`;
 
-      const rmBtn = document.createElement("button");
-      rmBtn.type = "button";
-      rmBtn.className = "sheet-remove-btn";
-      rmBtn.textContent = "✕";
-      rmBtn.title = t("review.removeBtnAria", { author });
-      rmBtn.setAttribute("aria-label", t("review.removeBtnAria", { author }));
-      rmBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        toggleReviewSelection(slot.review_id, false);
-      });
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "sheet-remove-btn";
+        rmBtn.textContent = "✕";
+        rmBtn.title = t("review.removeBtnAria", { author });
+        rmBtn.setAttribute("aria-label", t("review.removeBtnAria", { author }));
+        rmBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          toggleReviewSelection(slot.review_id, false);
+        });
 
-      bar.append(chip, rmBtn);
-      hit.appendChild(bar);
-      overlay.appendChild(hit);
+        bar.append(chip, rmBtn);
+        hit.appendChild(bar);
+        overlay.appendChild(hit);
+      }
+
+      const hotspots = render.main_edit_hotspots || [];
+      for (const hotspot of hotspots) {
+        overlay.appendChild(buildEditHotspotEl(hotspot, scale));
+      }
+    } else if (state.previewMode === "qr_card") {
+      const hotspots = render.qr_card_edit_hotspots || [];
+      for (const hotspot of hotspots) {
+        overlay.appendChild(buildEditHotspotEl(hotspot, scale));
+      }
     }
   }
 
@@ -1766,15 +1817,33 @@
   function openStoreModal() {
     if (!state.workspace) return;
     const p = state.workspace.profile;
-    document.getElementById("input-store-name").value = p.store_name;
-    document.getElementById("input-store-subtitle").value = p.store_subtitle || "";
-    document.getElementById("input-store-qr").value = p.review_qr_url || "";
-    document.getElementById("select-poster-locale").value = p.poster_locale || "en";
+    document.getElementById("select-ui-lang").value = getLang();
 
     syncStoreModalModeOptions();
     document.getElementById("select-store-mode").value = p.mode;
 
     document.getElementById("dialog-store").showModal();
+  }
+
+  function openEditStoreInfoModal() {
+    if (!state.workspace) return;
+    const p = state.workspace.profile;
+    const nameInput = document.getElementById("input-edit-store-name");
+    nameInput.value = p.store_name || "";
+    document.getElementById("input-edit-store-subtitle").value = p.store_subtitle || "";
+    document.getElementById("dialog-edit-store-info").showModal();
+    nameInput.focus();
+    nameInput.select();
+  }
+
+  function openEditQrModal() {
+    if (!state.workspace) return;
+    const p = state.workspace.profile;
+    const qrInput = document.getElementById("input-edit-qr-url");
+    qrInput.value = p.review_qr_url || "";
+    document.getElementById("dialog-edit-qr").showModal();
+    qrInput.focus();
+    qrInput.select();
   }
 
   function syncActivationModalBanner() {
@@ -1888,14 +1957,6 @@
   }
 
   function wireEvents() {
-    // UI Language switcher (interface only — never modifies poster locale or reviews)
-    for (const btn of document.querySelectorAll(".ui-lang-btn[data-ui-lang]")) {
-      btn.addEventListener("click", () => {
-        const targetLang = btn.getAttribute("data-ui-lang");
-        if (targetLang) setLang(targetLang);
-      });
-    }
-
     // Platform switcher
     document.getElementById("btn-platform-google").addEventListener("click", () => {
       if (state.platform !== "google_maps") loadWorkspace("google_maps");
@@ -2343,21 +2404,67 @@
       }
     });
 
-    // Save Store Profile modal
+    // Save Settings modal (Interface Language & Data Source Mode)
     document.getElementById("btn-save-store").addEventListener("click", async () => {
+      try {
+        const nextLang = document.getElementById("select-ui-lang").value;
+        if (nextLang && nextLang !== getLang()) {
+          setLang(nextLang);
+        }
+        const nextMode = document.getElementById("select-store-mode").value;
+        if (state.workspace && nextMode !== state.workspace.profile.mode) {
+          const ws = await apiCall("PUT", "/api/store", {
+            platform: state.platform,
+            tab_id: state.workspace.active_tab.id,
+            mode: nextMode,
+          });
+          applyWorkspacePayload(ws);
+        }
+        document.getElementById("dialog-store").close();
+        showToast(t("toast.settingsSaved"));
+      } catch (err) {
+        showToast(`${err}`);
+      }
+    });
+
+    // Inline Edit Store Title & Subtitle modal
+    document.getElementById("btn-cancel-edit-store-info").addEventListener("click", () => {
+      document.getElementById("dialog-edit-store-info").close();
+    });
+    document.getElementById("form-edit-store-info").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.workspace) return;
       try {
         const ws = await apiCall("PUT", "/api/store", {
           platform: state.platform,
           tab_id: state.workspace.active_tab.id,
-          store_name: document.getElementById("input-store-name").value,
-          store_subtitle: document.getElementById("input-store-subtitle").value,
-          review_qr_url: document.getElementById("input-store-qr").value,
-          poster_locale: document.getElementById("select-poster-locale").value,
-          mode: document.getElementById("select-store-mode").value,
+          store_name: document.getElementById("input-edit-store-name").value,
+          store_subtitle: document.getElementById("input-edit-store-subtitle").value,
         });
         applyWorkspacePayload(ws);
-        document.getElementById("dialog-store").close();
-        showToast(t("toast.storeSaved"));
+        document.getElementById("dialog-edit-store-info").close();
+        showToast(t("toast.titleSaved"));
+      } catch (err) {
+        showToast(`${err}`);
+      }
+    });
+
+    // Inline Edit QR URL modal
+    document.getElementById("btn-cancel-edit-qr").addEventListener("click", () => {
+      document.getElementById("dialog-edit-qr").close();
+    });
+    document.getElementById("form-edit-qr").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.workspace) return;
+      try {
+        const ws = await apiCall("PUT", "/api/store", {
+          platform: state.platform,
+          tab_id: state.workspace.active_tab.id,
+          review_qr_url: document.getElementById("input-edit-qr-url").value,
+        });
+        applyWorkspacePayload(ws);
+        document.getElementById("dialog-edit-qr").close();
+        showToast(t("toast.qrSaved"));
       } catch (err) {
         showToast(`${err}`);
       }

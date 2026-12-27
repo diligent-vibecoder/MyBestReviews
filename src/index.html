@@ -38,21 +38,12 @@
       </div>
 
       <button type="button" class="btn btn-outline btn-sm" id="btn-open-store-settings" data-i18n="header.storeSettings">
-        Store &amp; QR Setup
+        Settings
       </button>
 
       <button type="button" class="btn btn-outline btn-sm ai-pill" id="btn-open-activation">
         <span id="ai-status-label" data-i18n="header.aiOptional">AI Assist (Optional)</span>
       </button>
-
-      <div class="ui-lang-switcher" role="group" aria-label="Interface Language" data-i18n-aria-label="header.uiLangAria">
-        <svg class="ui-lang-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-          <circle cx="8" cy="8" r="6.2"></circle>
-          <path d="M1.8 8h12.4M8 1.8c1.8 1.8 2.6 3.9 2.6 6.2S9.8 12.4 8 14.2M8 1.8C6.2 3.6 5.4 5.7 5.4 8s.8 4.4 2.6 6.2"></path>
-        </svg>
-        <button type="button" class="ui-lang-btn" id="btn-ui-lang-en" data-ui-lang="en" aria-pressed="true" title="Switch interface language to English" data-i18n-title="header.uiLangEnTitle">EN</button>
-        <button type="button" class="ui-lang-btn" id="btn-ui-lang-it" data-ui-lang="it" aria-pressed="false" title="Passa la lingua dell'interfaccia all'italiano" data-i18n-title="header.uiLangItTitle">IT</button>
-      </div>
     </div>
   </header>
 
@@ -442,36 +433,21 @@
     </div>
   </dialog>
 
-  <!-- MODAL 2: STORE DETAILS, POSTER LABEL LANGUAGE & QR SETUP -->
+  <!-- MODAL 2: SETTINGS (INTERFACE LANGUAGE & DATA SOURCE) -->
   <dialog id="dialog-store" closedby="any" aria-labelledby="dialog-store-title">
     <div class="modal-shell">
       <div class="modal-header">
-        <h1 id="dialog-store-title" data-i18n="store.title">Store Profile &amp; QR Code Settings</h1>
+        <h1 id="dialog-store-title" data-i18n="store.title">Settings</h1>
         <form method="dialog">
           <button type="submit" class="icon-close-btn" aria-label="Close settings" data-i18n-aria-label="store.closeAria">✕</button>
         </form>
       </div>
 
       <div class="modal-body form-stack">
-        <label class="field-label" for="input-store-name" data-i18n="store.nameLabel">Store Name on Poster</label>
-        <input type="text" id="input-store-name" class="control-input" autofocus />
-
-        <label class="field-label" for="input-store-subtitle" data-i18n="store.subtitleLabel">Subtitle / Category / Address Line</label>
-        <input type="text" id="input-store-subtitle" class="control-input" placeholder="e.g. Artisan Bakery · Via Roma 14" data-i18n-placeholder="store.subtitlePlaceholder" />
-
-        <label class="field-label" for="input-store-qr" data-i18n="store.qrLabel">Direct "Add Your Review" QR Code URL</label>
-        <input type="url" id="input-store-qr" class="control-input" placeholder="https://..." />
-        <p class="helper-caption" data-i18n="store.qrCaption">Encoded into both the main poster QR and the separate printable counter QR card.</p>
-
-        <label class="field-label" for="select-poster-locale" data-i18n="store.posterLocaleLabel">Poster Label Language (printed headings, "Based on N reviews", QR prompt, dates)</label>
-        <select id="select-poster-locale" class="control-select">
+        <label class="field-label" for="select-ui-lang" data-i18n="store.uiLangLabel">Interface Language</label>
+        <select id="select-ui-lang" class="control-select" autofocus>
           <option value="en">English</option>
           <option value="it">Italiano</option>
-          <option value="fr">Français</option>
-          <option value="de">Deutsch</option>
-          <option value="es">Español</option>
-          <option value="pt">Português</option>
-          <option value="nl">Nederlands</option>
         </select>
 
         <div class="mode-switch-box" id="mode-switch-box">
@@ -486,9 +462,57 @@
           <form method="dialog">
             <button type="submit" class="btn btn-ghost" data-i18n="store.cancel">Cancel</button>
           </form>
-          <button type="button" class="btn btn-primary" id="btn-save-store" data-i18n="store.save">Save Store Settings</button>
+          <button type="button" class="btn btn-primary" id="btn-save-store" data-i18n="store.save">Save Settings</button>
         </div>
       </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL 2B: INLINE EDIT STORE TITLE & SUBTITLE -->
+  <dialog id="dialog-edit-store-info" closedby="any" aria-labelledby="dialog-edit-store-info-title">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <h1 id="dialog-edit-store-info-title" data-i18n="editTitle.heading">Edit Store Title &amp; Subtitle</h1>
+        <form method="dialog">
+          <button type="submit" class="icon-close-btn" aria-label="Close" data-i18n-aria-label="store.closeAria">✕</button>
+        </form>
+      </div>
+
+      <form class="modal-body form-stack" id="form-edit-store-info">
+        <label class="field-label" for="input-edit-store-name" data-i18n="store.nameLabel">Store Name on Poster</label>
+        <input type="text" id="input-edit-store-name" class="control-input" required autofocus />
+
+        <label class="field-label" for="input-edit-store-subtitle" data-i18n="store.subtitleLabel">Subtitle / Category / Address Line</label>
+        <input type="text" id="input-edit-store-subtitle" class="control-input" placeholder="e.g. Artisan Bakery · Via Roma 14" data-i18n-placeholder="store.subtitlePlaceholder" />
+
+        <div class="modal-footer-btns">
+          <button type="button" class="btn btn-ghost" id="btn-cancel-edit-store-info" data-i18n="store.cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" data-i18n="editTitle.save">Save</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- MODAL 2C: INLINE EDIT QR CODE URL -->
+  <dialog id="dialog-edit-qr" closedby="any" aria-labelledby="dialog-edit-qr-title">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <h1 id="dialog-edit-qr-title" data-i18n="editQr.heading">Edit QR Code Link</h1>
+        <form method="dialog">
+          <button type="submit" class="icon-close-btn" aria-label="Close" data-i18n-aria-label="store.closeAria">✕</button>
+        </form>
+      </div>
+
+      <form class="modal-body form-stack" id="form-edit-qr">
+        <label class="field-label" for="input-edit-qr-url" data-i18n="store.qrLabel">Direct "Add Your Review" QR Code URL</label>
+        <input type="url" id="input-edit-qr-url" class="control-input" placeholder="https://..." autofocus />
+        <p class="helper-caption" data-i18n="store.qrCaption">Encoded into both the main poster QR and the separate printable counter QR card.</p>
+
+        <div class="modal-footer-btns">
+          <button type="button" class="btn btn-ghost" id="btn-cancel-edit-qr" data-i18n="store.cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" data-i18n="editQr.save">Save</button>
+        </div>
+      </form>
     </div>
   </dialog>
 

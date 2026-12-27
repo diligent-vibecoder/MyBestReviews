@@ -1,6 +1,6 @@
 use crate::models::{
-    LayoutFitReport, Platform, PosterCardSlot, PosterCardsRegion, PosterRenderResult, Review,
-    SelectionLayout, StoreProfile,
+    LayoutFitReport, Platform, PosterCardSlot, PosterCardsRegion, PosterEditHotspot,
+    PosterRenderResult, Review, SelectionLayout, StoreProfile,
 };
 use crate::poster_locales::{
     format_based_on_reviews, format_calendar_date, format_captured_footer, get_poster_strings,
@@ -586,6 +586,8 @@ fn render_platform_pill_svg(
 
 struct PreparedCard<'a> {
     review: &'a Review,
+    author_lines: Vec<String>,
+    date_under_name: bool,
     body_lines: Vec<String>,
     use_translation_note: bool,
     reply_lines: Vec<String>,
@@ -621,8 +623,30 @@ fn prepare_review_card<'a>(
     let body_lines = wrap_text_lines(active_text, inner_w, FontWeight::Regular, font_pt);
     let line_h = font_pt * 1.38;
 
-    // Header row inside card: Author name + Date + Stars/Bubbles
-    let author_h = font_pt * 1.25;
+    let author_font = (font_pt * 1.02).max(8.5);
+    let date_font = (font_pt * 0.86).max(7.5);
+    let date_label = format_calendar_date(&review.published_at, &review.raw_time_label, locale);
+    let author_lines = wrap_text_lines(&review.author_name, inner_w, FontWeight::Bold, author_font);
+
+    let min_header_gap = (font_pt * 0.65).max(6.0);
+    let date_under_name = if date_label.trim().is_empty() {
+        false
+    } else if author_lines.len() > 1 {
+        true
+    } else {
+        let author_w = measure_text_width_pt(&author_lines[0], FontWeight::Bold, author_font);
+        let date_w = measure_text_width_pt(&date_label, FontWeight::Regular, date_font);
+        author_w + min_header_gap + date_w > inner_w
+    };
+
+    // Header row(s) inside card: Author name (+ Date inline or underneath) + Stars/Bubbles
+    let author_h = if date_under_name {
+        (author_lines.len() as f32) * (author_font * 1.18) + date_font * 1.32
+    } else if author_lines.len() > 1 {
+        (author_lines.len() as f32) * (author_font * 1.18)
+    } else {
+        font_pt * 1.25
+    };
     let stars_row_h = font_pt * 1.30;
     let header_gap = font_pt * 0.55;
 
@@ -643,10 +667,10 @@ fn prepare_review_card<'a>(
         }
     }
 
-    let date_label = format_calendar_date(&review.published_at, &review.raw_time_label, locale);
-
     PreparedCard {
         review,
+        author_lines,
+        date_under_name,
         body_lines,
         use_translation_note,
         reply_lines,
@@ -707,26 +731,66 @@ fn draw_review_card_svg(
     let author_font = (font_pt * 1.02).max(8.5);
     let date_font = (font_pt * 0.86).max(7.5);
 
-    // Row 1: Author Name (left) + Calendar Date (right)
-    let _ = write!(
-        svg,
-        r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-        x + pad_x,
-        cy + author_font * 0.84,
-        author_font,
-        theme.ink,
-        xml_escape(&card.review.author_name)
-    );
-    let _ = write!(
-        svg,
-        r#"<text x="{:.2}" y="{:.2}" text-anchor="end" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
-        x + w - pad_x,
-        cy + author_font * 0.84,
-        date_font,
-        theme.ink_faint,
-        xml_escape(&card.date_label)
-    );
-    cy += font_pt * 1.25;
+    // Row 1: Author Name (left) + Calendar Date (right, or moved under Author Name if they would overlap)
+    if card.date_under_name {
+        for line in &card.author_lines {
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                x + pad_x,
+                cy + author_font * 0.84,
+                author_font,
+                theme.ink,
+                xml_escape(line)
+            );
+            cy += author_font * 1.18;
+        }
+        let _ = write!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
+            x + pad_x,
+            cy + date_font * 0.84,
+            date_font,
+            theme.ink_faint,
+            xml_escape(&card.date_label)
+        );
+        cy += date_font * 1.32;
+    } else if card.author_lines.len() > 1 {
+        for line in &card.author_lines {
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                x + pad_x,
+                cy + author_font * 0.84,
+                author_font,
+                theme.ink,
+                xml_escape(line)
+            );
+            cy += author_font * 1.18;
+        }
+    } else {
+        let _ = write!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+            x + pad_x,
+            cy + author_font * 0.84,
+            author_font,
+            theme.ink,
+            xml_escape(&card.author_lines[0])
+        );
+        if !card.date_label.trim().is_empty() {
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="end" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
+                x + w - pad_x,
+                cy + author_font * 0.84,
+                date_font,
+                theme.ink_faint,
+                xml_escape(&card.date_label)
+            );
+        }
+        cy += font_pt * 1.25;
+    }
 
     // Row 2: Rating Stars or Bubbles (left) + Tiny Vector Language Flag (right)
     let icon_sz = (font_pt * 1.08).clamp(9.0, 17.0);
@@ -978,8 +1042,9 @@ fn draw_compact_sidebar_card_svg(
     card_w: f32,
     h_scale: f32,
     show_qr: bool,
-) -> f32 {
+) -> (f32, Vec<PosterEditHotspot>) {
     let m = measure_compact_sidebar_card(profile, platform, locale, card_w, h_scale, show_qr);
+    let mut hotspots = Vec::new();
 
     // Subtle shadow + crisp branded store card
     let _ = write!(
@@ -1009,6 +1074,7 @@ fn draw_compact_sidebar_card_svg(
     let _ = render_platform_pill_svg(svg, theme, x + m.pad, cy, m.pill_pt);
     cy += m.pill_h + 8.0;
 
+    let title_y_start = cy;
     for tl in &m.title_lines {
         let _ = write!(
             svg,
@@ -1037,6 +1103,13 @@ fn draw_compact_sidebar_card_svg(
             cy += m.sub_pt * 1.28;
         }
     }
+    hotspots.push(PosterEditHotspot {
+        kind: "store_info".to_string(),
+        x_pt: x + m.pad - 3.0,
+        y_pt: title_y_start - 3.0,
+        width_pt: m.inner_w + 6.0,
+        height_pt: (cy - title_y_start).max(m.title_pt) + 6.0,
+    });
 
     cy += 9.0;
     let box_x = x + m.pad;
@@ -1118,9 +1191,16 @@ fn draw_compact_sidebar_card_svg(
             m.qr_sz,
             theme.ink,
         );
+        hotspots.push(PosterEditHotspot {
+            kind: "qr_url".to_string(),
+            x_pt: x + m.pad - 3.0,
+            y_pt: qr_section_y - 3.0,
+            width_pt: m.inner_w + 6.0,
+            height_pt: (m.scan_pt + 5.5 + m.qr_sz) + 6.0,
+        });
     }
 
-    m.total_h
+    (m.total_h, hotspots)
 }
 
 /// Computes the exact masonry/spotlight card placement and total vertical height in `pt`
@@ -1528,6 +1608,7 @@ pub fn render_poster_and_qr_svgs(
     let is_sidebar = template == "split_sidebar";
     let is_spotlight = template == "spotlight_hero";
     let embed_sidebar_card = is_sidebar;
+    let mut main_edit_hotspots: Vec<PosterEditHotspot> = Vec::new();
 
     let (cards_x, cards_y, cards_w, cards_avail_h) = if embed_sidebar_card {
         // Split Sidebar: Store Info (+ optional QR) is an adaptive card embedded at top-left of the
@@ -1622,7 +1703,8 @@ pub fn render_poster_and_qr_svgs(
         );
 
         // Vertically centered left stack (Store Name + Platform pill & Subtitle)
-        let mut ly = hy + (hdr_h - left_content_h) * 0.5;
+        let left_stack_top = hy + (hdr_h - left_content_h) * 0.5;
+        let mut ly = left_stack_top;
         for tl in &title_lines {
             let _ = write!(
                 svg,
@@ -1664,6 +1746,13 @@ pub fn render_poster_and_qr_svgs(
                 ly += sub_pt * 1.25;
             }
         }
+        main_edit_hotspots.push(PosterEditHotspot {
+            kind: "store_info".to_string(),
+            x_pt: lx - 4.0,
+            y_pt: left_stack_top - 3.0,
+            width_pt: left_text_max_w + 8.0,
+            height_pt: left_content_h + 6.0,
+        });
 
         // Vertically centered compact Score Pill on the right
         let score_x = hx + hdr_w - 12.0 - score_block_w;
@@ -1758,11 +1847,19 @@ pub fn render_poster_and_qr_svgs(
             let qx = col_cx - qr_sz * 0.5;
             let qy = stack_top + scan_pt + label_qr_gap;
             render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qy, qr_sz, theme.ink);
+            main_edit_hotspots.push(PosterEditHotspot {
+                kind: "qr_url".to_string(),
+                x_pt: col_cx - col_w * 0.5,
+                y_pt: stack_top - 3.0,
+                width_pt: col_w,
+                height_pt: stack_h + 6.0,
+            });
             let qr_reserved_w = col_w + 14.0;
 
             let lx = hx + 26.0;
             let left_col_w = (hdr_w - 26.0 - qr_reserved_w - 8.0).max(180.0);
-            let mut ly = hy + (10.0 * h_scale).clamp(8.0, 14.0);
+            let title_block_top = hy + (10.0 * h_scale).clamp(8.0, 14.0);
+            let mut ly = title_block_top;
 
             let pill_pt = (8.4 * h_scale).clamp(7.8, 10.0);
             let pill_h = render_platform_pill_svg(&mut svg, &theme, lx, ly, pill_pt);
@@ -1801,6 +1898,13 @@ pub fn render_poster_and_qr_svgs(
                 );
                 ly += title_pt * 1.15;
             }
+            main_edit_hotspots.push(PosterEditHotspot {
+                kind: "store_info".to_string(),
+                x_pt: lx - 4.0,
+                y_pt: title_block_top - 3.0,
+                width_pt: left_col_w + 8.0,
+                height_pt: (ly - title_block_top).max(title_pt) + 6.0,
+            });
 
             // Bottom Score Strip inside Portrait Header
             let strip_h = (34.0 * h_scale).clamp(28.0, 44.0);
@@ -1870,6 +1974,13 @@ pub fn render_poster_and_qr_svgs(
             let qx = qr_col_cx - qr_sz * 0.5;
             let qy = stack_top + scan_pt + label_qr_gap;
             render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qy, qr_sz, theme.ink);
+            main_edit_hotspots.push(PosterEditHotspot {
+                kind: "qr_url".to_string(),
+                x_pt: qr_col_cx - qr_col_w * 0.5,
+                y_pt: stack_top - 3.0,
+                width_pt: qr_col_w,
+                height_pt: stack_h + 6.0,
+            });
 
             let qr_reserved_w = 12.0 + qr_col_w + 16.0;
 
@@ -1887,6 +1998,7 @@ pub fn render_poster_and_qr_svgs(
             let pill_h = render_platform_pill_svg(&mut svg, &theme, lx, ly, (8.8 * h_scale).clamp(8.0, 10.5));
             ly += pill_h + (6.0 * h_scale).clamp(4.0, 9.0);
 
+            let title_block_top = ly;
             let title_pt = (18.0 * h_scale).clamp(14.0, 25.0);
             let title_lines = wrap_text_lines(&profile.store_name, left_text_max_w, FontWeight::Bold, title_pt);
             for tl in title_lines.iter().take(2) {
@@ -1914,8 +2026,16 @@ pub fn render_poster_and_qr_svgs(
                         theme.ink_muted,
                         xml_escape(first_sub)
                     );
+                    ly += sub_pt * 1.20;
                 }
             }
+            main_edit_hotspots.push(PosterEditHotspot {
+                kind: "store_info".to_string(),
+                x_pt: lx - 4.0,
+                y_pt: title_block_top - 3.0,
+                width_pt: left_text_max_w + 8.0,
+                height_pt: (ly - title_block_top).max(title_pt) + 6.0,
+            });
 
             let score_x = hx + hdr_w - qr_reserved_w - score_block_w;
             let score_box_h = (hdr_h - 24.0).clamp(54.0, 116.0);
@@ -2012,7 +2132,7 @@ pub fn render_poster_and_qr_svgs(
         let mut emb_h = 0.0f32;
         if embed_sidebar_card {
             let store_card_w = (cards_w * 0.36).clamp(160.0, 260.0);
-            emb_h = draw_compact_sidebar_card_svg(
+            let (h, sbc_hotspots) = draw_compact_sidebar_card_svg(
                 &mut svg,
                 &theme,
                 profile,
@@ -2024,6 +2144,8 @@ pub fn render_poster_and_qr_svgs(
                 h_scale,
                 layout.show_qr_on_main,
             );
+            emb_h = h;
+            main_edit_hotspots.extend(sbc_hotspots);
             let empty_x = cards_x + store_card_w + 14.0;
             let empty_w = (cards_w - store_card_w - 14.0).max(120.0);
             let _ = write!(
@@ -2074,7 +2196,7 @@ pub fn render_poster_and_qr_svgs(
         };
 
         if embed_sidebar_card && attempt.embedded_store_card_h > 0.0 {
-            let _ = draw_compact_sidebar_card_svg(
+            let (_, sbc_hotspots) = draw_compact_sidebar_card_svg(
                 &mut svg,
                 &theme,
                 profile,
@@ -2086,6 +2208,7 @@ pub fn render_poster_and_qr_svgs(
                 h_scale,
                 layout.show_qr_on_main,
             );
+            main_edit_hotspots.extend(sbc_hotspots);
         }
 
         for (idx, placed) in attempt.placements.iter().enumerate() {
@@ -2182,7 +2305,8 @@ pub fn render_poster_and_qr_svgs(
         None
     };
 
-    let standalone_qr_svg = render_standalone_qr_card_svg(profile)?;
+    let (standalone_qr_svg, qr_card_edit_hotspots) =
+        render_standalone_qr_card_with_hotspots(profile)?;
 
     Ok(PosterRenderResult {
         main_poster_svg: svg,
@@ -2202,12 +2326,20 @@ pub fn render_poster_and_qr_svgs(
         },
         cards_region,
         card_slots,
+        main_edit_hotspots,
+        qr_card_edit_hotspots,
     })
 }
 
 /// Always generates the standalone printable Counter / Table-Tent QR Card (`298 x 420 pt`, A6 portrait)
 /// even when the user removes the QR code from the main review poster.
 pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, String> {
+    Ok(render_standalone_qr_card_with_hotspots(profile)?.0)
+}
+
+fn render_standalone_qr_card_with_hotspots(
+    profile: &StoreProfile,
+) -> Result<(String, Vec<PosterEditHotspot>), String> {
     let platform = Platform::from_str_lossy(&profile.platform)?;
     let theme = theme_for(platform);
     let locale = profile.poster_locale.as_str();
@@ -2216,6 +2348,7 @@ pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, S
     let w = 297.64f32; // A6 width (105 mm)
     let h = 419.53f32; // A6 height (148 mm)
     let is_demo = profile.mode != "live";
+    let mut hotspots = Vec::new();
 
     let mut svg = String::with_capacity(8192);
     let _ = write!(
@@ -2250,7 +2383,8 @@ pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, S
     let _ = render_platform_pill_svg(&mut svg, &theme, (w - pill_w) * 0.5, 46.0, 10.5);
 
     // Store Name
-    let mut cy = 78.0f32;
+    let title_y_start = 78.0f32;
+    let mut cy = title_y_start;
     let name_lines = wrap_text_lines(&profile.store_name, w - 64.0, FontWeight::Bold, 16.5);
     for nl in name_lines.iter().take(2) {
         let _ = write!(
@@ -2263,6 +2397,13 @@ pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, S
         );
         cy += 20.0;
     }
+    hotspots.push(PosterEditHotspot {
+        kind: "store_info".to_string(),
+        x_pt: 28.0,
+        y_pt: title_y_start - 4.0,
+        width_pt: w - 56.0,
+        height_pt: (cy - title_y_start).max(20.0) + 8.0,
+    });
 
     // Current Overall Score badge
     cy += 6.0;
@@ -2292,7 +2433,15 @@ pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, S
     // Large Vector QR Code
     let qr_sz = 176.0f32;
     let qx = (w - qr_sz) * 0.5;
-    render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, cy, qr_sz, theme.ink);
+    let qr_y = cy;
+    render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qr_y, qr_sz, theme.ink);
+    hotspots.push(PosterEditHotspot {
+        kind: "qr_url".to_string(),
+        x_pt: qx - 4.0,
+        y_pt: qr_y - 4.0,
+        width_pt: qr_sz + 8.0,
+        height_pt: qr_sz + 8.0,
+    });
     cy += qr_sz + 26.0;
 
     // Call to Action
@@ -2310,5 +2459,121 @@ pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, S
     }
 
     svg.push_str("</svg>");
-    Ok(svg)
+    Ok((svg, hotspots))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_review(author_name: &str, published_at: &str) -> Review {
+        Review {
+            id: 1,
+            platform: "google_maps".to_string(),
+            is_demo: false,
+            external_uid: "ext_1".to_string(),
+            author_name: author_name.to_string(),
+            rating: 5.0,
+            original_text: "Siamo entrate nel negozio Ceramiche d'Arte.".to_string(),
+            translated_text: None,
+            owner_reply_text: None,
+            owner_reply_at: None,
+            published_at: published_at.to_string(),
+            raw_time_label: String::new(),
+            detected_lang: "it".to_string(),
+            lang_overridden: false,
+            word_count: 7,
+            char_count: 43,
+            captured_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn date_stays_inline_when_name_and_date_fit() {
+        let rev = sample_review("Luca", "2025-10-19T10:00:00Z");
+        let layout = SelectionLayout::default();
+        let card = prepare_review_card(&rev, 240.0, 10.0, &layout, "it");
+        assert!(!card.date_under_name);
+
+        let mut svg = String::new();
+        let theme = theme_for(Platform::GoogleMaps);
+        draw_review_card_svg(&mut svg, &theme, &card, 0.0, 0.0, 240.0, 10.0, "it", 0, false, true);
+        assert!(svg.contains(r#"text-anchor="end""#));
+    }
+
+    #[test]
+    fn date_moves_under_name_when_they_would_overlap() {
+        let rev = sample_review("Track NoveZeroNove", "2019-04-21T10:00:00Z");
+        let layout = SelectionLayout::default();
+        let narrow_card = prepare_review_card(&rev, 145.0, 10.0, &layout, "it");
+        assert!(narrow_card.date_under_name);
+
+        let short_rev = sample_review("Li", "2019-04-21T10:00:00Z");
+        let inline_card = prepare_review_card(&short_rev, 145.0, 10.0, &layout, "it");
+        assert!(!inline_card.date_under_name);
+        assert!(narrow_card.card_height_pt > inline_card.card_height_pt);
+
+        let mut svg = String::new();
+        let theme = theme_for(Platform::GoogleMaps);
+        draw_review_card_svg(
+            &mut svg,
+            &theme,
+            &narrow_card,
+            10.0,
+            10.0,
+            145.0,
+            10.0,
+            "it",
+            0,
+            false,
+            true,
+        );
+        // Stacked date is left-aligned (not text-anchor="end")
+        assert!(!svg.contains(r#"text-anchor="end""#));
+        assert!(svg.contains(&narrow_card.date_label));
+    }
+
+    #[test]
+    fn edit_hotspots_emitted_for_all_templates_and_qr_card() {
+        let profile = StoreProfile {
+            platform: "google_maps".to_string(),
+            mode: "live".to_string(),
+            store_name: "Ceramiche d'Arte".to_string(),
+            store_subtitle: "Via Roma 14 · Matera".to_string(),
+            overall_rating: 4.9,
+            total_review_count: 120,
+            review_qr_url: "https://g.page/r/example/review".to_string(),
+            poster_locale: "it".to_string(),
+            source_label: "Live".to_string(),
+            captured_at: "2026-01-01T00:00:00Z".to_string(),
+            has_live_reviews: true,
+            live_review_count: 1,
+            demo_review_count: 0,
+        };
+        let reviews = vec![sample_review("Anna Musumeci", "2025-10-19T10:00:00Z")];
+
+        for (template, orientation, show_qr) in [
+            ("classic_grid", "portrait", true),
+            ("classic_grid", "landscape", true),
+            ("classic_grid", "portrait", false),
+            ("split_sidebar", "portrait", true),
+            ("split_sidebar", "landscape", false),
+        ] {
+            let layout = SelectionLayout {
+                template: template.to_string(),
+                orientation: orientation.to_string(),
+                show_qr_on_main: show_qr,
+                ..SelectionLayout::default()
+            };
+            let res = render_poster_and_qr_svgs(&profile, &reviews, &layout).unwrap();
+            assert!(
+                res.main_edit_hotspots.iter().any(|h| h.kind == "store_info" && h.width_pt > 20.0 && h.height_pt > 10.0),
+                "missing store_info hotspot for {template}/{orientation}/qr={show_qr}"
+            );
+            let has_qr = res.main_edit_hotspots.iter().any(|h| h.kind == "qr_url" && h.width_pt > 20.0 && h.height_pt > 20.0);
+            assert_eq!(has_qr, show_qr, "qr_url hotspot mismatch for {template}/{orientation}/qr={show_qr}");
+            assert!(res.qr_card_edit_hotspots.iter().any(|h| h.kind == "store_info"));
+            assert!(res.qr_card_edit_hotspots.iter().any(|h| h.kind == "qr_url"));
+        }
+    }
 }

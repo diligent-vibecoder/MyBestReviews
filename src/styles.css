@@ -1047,6 +1047,73 @@ body.is-dragging-review .sheet-card-hover-bar {
   border-color: #ef4444;
 }
 
+.sheet-edit-hitbox {
+  position: absolute;
+  border-radius: 6px;
+  pointer-events: auto;
+  cursor: pointer;
+  border: 1.5px dashed transparent;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.sheet-edit-hitbox:hover,
+.sheet-edit-hitbox:focus-within {
+  border-color: var(--primary);
+  background: rgba(26, 115, 232, 0.05);
+}
+
+:root[data-platform="tripadvisor"] .sheet-edit-hitbox:hover,
+:root[data-platform="tripadvisor"] .sheet-edit-hitbox:focus-within {
+  background: rgba(0, 170, 108, 0.06);
+}
+
+.sheet-edit-btn {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--primary);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+  transition: opacity 0.12s ease, transform 0.12s ease, background-color 0.12s ease;
+}
+
+.sheet-edit-hitbox:hover .sheet-edit-btn,
+.sheet-edit-hitbox:focus-within .sheet-edit-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sheet-edit-btn:hover {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-contrast);
+  transform: scale(1.06);
+}
+
+.sheet-edit-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+body.is-dragging-review .sheet-edit-hitbox {
+  pointer-events: none !important;
+}
+
+body.is-dragging-review .sheet-edit-btn {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 /* Lightweight Resource-Efficient Empty Drag & Drop Frames */
 body.is-dragging-review,
 body.is-dragging-review * {

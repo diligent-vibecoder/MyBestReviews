@@ -318,10 +318,22 @@ pub struct PosterCardSlot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PosterEditHotspot {
+    /// "store_info" | "qr_url"
+    pub kind: String,
+    pub x_pt: f32,
+    pub y_pt: f32,
+    pub width_pt: f32,
+    pub height_pt: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PosterRenderResult {
     pub main_poster_svg: String,
     pub standalone_qr_svg: String,
     pub fit_report: LayoutFitReport,
     pub cards_region: PosterCardsRegion,
     pub card_slots: Vec<PosterCardSlot>,
+    pub main_edit_hotspots: Vec<PosterEditHotspot>,
+    pub qr_card_edit_hotspots: Vec<PosterEditHotspot>,
 }
