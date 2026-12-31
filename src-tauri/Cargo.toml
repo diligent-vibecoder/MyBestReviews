@@ -1,6 +1,6 @@
 [package]
 name = "mybestreviews"
-version = "0.4.1"
+version = "0.4.2"
 license = "CC0-1.0"
 repository = "https://github.com/diligent-vibecoder/MyBestReviews"
 description = "Storefront review showcase and vector PDF/SVG poster generator for Google Maps & TripAdvisor"
