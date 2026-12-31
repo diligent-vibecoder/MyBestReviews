@@ -1,7 +1,7 @@
 {
   "name": "mybestreviews",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.4.3",
   "license": "CC0-1.0",
   "description": "Storefront Review Showcase & Vector PDF/SVG Poster Generator for Google Maps & TripAdvisor",
   "repository": {

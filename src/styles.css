@@ -1162,9 +1162,23 @@ body {
   position: absolute;
   border-radius: 6px;
   pointer-events: auto;
-  cursor: grab;
+  cursor: pointer;
   border: 1.5px solid transparent;
   transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.sheet-card-hitbox.is-flag-popover-anchor {
+  border-color: var(--primary);
+  background: rgba(26, 115, 232, 0.04);
+}
+:root[data-platform="tripadvisor"] .sheet-card-hitbox.is-flag-popover-anchor {
+  background: rgba(0, 170, 108, 0.05);
+}
+
+@supports (anchor-name: --a) {
+  .sheet-card-hitbox.is-flag-popover-anchor {
+    anchor-name: --preview-flag-anchor;
+  }
 }
 
 .sheet-card-hitbox:hover {
@@ -1188,9 +1202,155 @@ body {
 }
 
 .sheet-card-hitbox:hover .sheet-card-hover-bar,
-.sheet-card-hitbox:focus-within .sheet-card-hover-bar {
+.sheet-card-hitbox:focus-within .sheet-card-hover-bar,
+.sheet-card-hitbox.is-flag-popover-anchor .sheet-card-hover-bar {
   opacity: 1;
   pointer-events: auto;
+}
+
+.sheet-flag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.sheet-flag-btn:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.sheet-flag-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* Preview Review Language Flag Picker Popover */
+.preview-flag-popover {
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: #ffffff;
+  color: var(--text);
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.2), 0 2px 6px rgba(15, 23, 42, 0.08);
+  width: min(296px, calc(100vw - 24px));
+  max-height: min(360px, calc(100vh - 24px));
+  overflow-y: auto;
+  z-index: 140;
+}
+
+@supports (position-area: block-end) {
+  .preview-flag-popover {
+    position-anchor: --preview-flag-anchor;
+    inset: auto;
+    margin: 6px 0 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+.preview-flag-popover.is-js-positioned {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+}
+
+.preview-flag-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.preview-flag-popover-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-flag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.preview-flag-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.1s ease, background-color 0.1s ease, color 0.1s ease;
+}
+
+.preview-flag-option:hover {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.preview-flag-option[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-contrast);
+}
+
+.preview-flag-option:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.preview-flag-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-flag-more {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.preview-flag-more summary {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  margin-bottom: 6px;
+  user-select: none;
+}
+
+.preview-flag-more summary:hover {
+  color: var(--primary);
 }
 
 body.is-dragging-review .sheet-card-hover-bar {

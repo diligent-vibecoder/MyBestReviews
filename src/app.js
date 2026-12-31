@@ -76,10 +76,12 @@
     pendingPersistPayload: null,
     tabMutationSeq: 0,
     truncationRafId: 0,
-    truncationDirtySelected: false,
     truncationDirtyCandidate: false,
     leftPaneWidth: 0,
     sheetScale: 1,
+    flagPopoverReviewId: null,
+    flagPopoverAnchorEl: null,
+    flagPopoverSkipNextClickId: null,
     uiScale: 1,
     uiScaleBeforeModal: null,
     expandZoom: "fit", // "fit" | number multiplier (0.5 .. 2.5)
@@ -672,10 +674,6 @@
           const r = sel.review || sel;
           sel.composite_score = computeCompositeScoreClient(r, sel.jev, nextPreset, nextSpec);
         }
-        renderSelectedReviewsList(
-          state.workspace.selected_reviews,
-          state.workspace.active_tab
-        );
       }
 
       renderCandidateReviewsList(
@@ -1177,9 +1175,6 @@
         state.workspace.active_tab.filters
       );
       renderFilterControls(state.workspace.active_tab, state.workspace.language_counts);
-      if (isOnPoster) {
-        renderSelectedReviewsList(state.workspace.selected_reviews, state.workspace.active_tab);
-      }
       renderCandidateReviewsList(
         state.workspace.ranked_reviews,
         state.workspace.active_tab,
@@ -1321,16 +1316,13 @@
     }
   }
 
-  function scheduleTruncationSync(syncSelected = true, syncCandidate = true) {
-    if (syncSelected) state.truncationDirtySelected = true;
+  function scheduleTruncationSync(syncCandidate = true) {
     if (syncCandidate) state.truncationDirtyCandidate = true;
     if (state.truncationRafId) return;
 
     state.truncationRafId = requestAnimationFrame(() => {
       state.truncationRafId = 0;
-      const doSel = state.truncationDirtySelected;
       const doCand = state.truncationDirtyCandidate;
-      state.truncationDirtySelected = false;
       state.truncationDirtyCandidate = false;
 
       const leftPane = document.querySelector(".left-pane");
@@ -1338,158 +1330,10 @@
       state.leftPaneWidth = paneW;
       const widthKey = String(paneW);
 
-      if (doSel) {
-        runTruncationSyncPass(document.getElementById("selected-reviews-list"), widthKey);
-      }
       if (doCand) {
         runTruncationSyncPass(document.getElementById("candidate-reviews-list"), widthKey);
       }
     });
-  }
-
-  function syncTruncationControls(listEl) {
-    if (!listEl) return;
-    if (listEl.id === "selected-reviews-list") {
-      scheduleTruncationSync(true, false);
-    } else if (listEl.id === "candidate-reviews-list") {
-      scheduleTruncationSync(false, true);
-    }
-  }
-
-  function buildSelectedReviewListItem(item, indexInSelected, totalSelected) {
-    const rev = item.review || item;
-    const isExpanded = state.expandedReviewIds.has(rev.id);
-
-    const li = document.createElement("li");
-    li.className = `review-item is-selected${isExpanded ? " is-expanded" : ""}`;
-    li.dataset.reviewId = String(rev.id);
-    li.dataset.section = "selected";
-    li.dataset.selectedIndex = String(indexInSelected);
-    if (rev.detected_lang && rev.detected_lang !== "und") {
-      li.lang = rev.detected_lang;
-    }
-
-    const topRow = document.createElement("div");
-    topRow.className = "rev-top-row";
-
-    const authorCluster = document.createElement("div");
-    authorCluster.className = "rev-author-cluster";
-
-    const dragGrip = document.createElement("span");
-    dragGrip.className = "drag-grip";
-    dragGrip.dataset.dragGrip = "1";
-    dragGrip.title = t("review.dragHandleTitle");
-    dragGrip.setAttribute("aria-hidden", "true");
-    dragGrip.textContent = "⠿";
-
-    const numBadge = document.createElement("span");
-    numBadge.className = "order-num-badge";
-    numBadge.textContent = `#${indexInSelected + 1}`;
-
-    const authorSpan = document.createElement("span");
-    authorSpan.className = "rev-author-name";
-    authorSpan.textContent = rev.author_name;
-
-    authorCluster.append(dragGrip, numBadge, authorSpan);
-    topRow.appendChild(authorCluster);
-
-    const actionsWrap = document.createElement("div");
-    actionsWrap.className = "reorder-btns";
-
-    if (indexInSelected > 0) {
-      const firstBtn = document.createElement("button");
-      firstBtn.type = "button";
-      firstBtn.className = "btn btn-xs btn-ghost move-first-btn";
-      firstBtn.dataset.action = "move-first";
-      firstBtn.textContent = "#1";
-      firstBtn.title = t("review.makeFirstTitle");
-      actionsWrap.appendChild(firstBtn);
-    }
-
-    const upBtn = document.createElement("button");
-    upBtn.type = "button";
-    upBtn.className = "btn btn-xs btn-outline";
-    upBtn.dataset.action = "move-up";
-    upBtn.textContent = "↑";
-    upBtn.disabled = indexInSelected === 0;
-    upBtn.setAttribute("aria-label", t("review.moveEarlierAria", { author: rev.author_name }));
-
-    const downBtn = document.createElement("button");
-    downBtn.type = "button";
-    downBtn.className = "btn btn-xs btn-outline";
-    downBtn.dataset.action = "move-down";
-    downBtn.textContent = "↓";
-    downBtn.disabled = indexInSelected === totalSelected - 1;
-    downBtn.setAttribute("aria-label", t("review.moveLaterAria", { author: rev.author_name }));
-
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "btn btn-xs btn-ghost remove-rev-btn";
-    removeBtn.dataset.action = "remove";
-    removeBtn.textContent = "✕";
-    removeBtn.title = t("review.removeBtnAria", { author: rev.author_name });
-    removeBtn.setAttribute("aria-label", t("review.removeBtnAria", { author: rev.author_name }));
-
-    actionsWrap.append(upBtn, downBtn, removeBtn);
-    topRow.appendChild(actionsWrap);
-
-    const metaRow = document.createElement("div");
-    metaRow.className = "rev-meta-row";
-
-    const ratingChip = document.createElement("span");
-    ratingChip.className = "rating-chip";
-    const iconChar = state.platform === "tripadvisor" ? "●" : "★";
-    ratingChip.textContent = `${rev.rating.toFixed(1)} ${iconChar}`;
-    metaRow.appendChild(ratingChip);
-
-    const activePreset = state.workspace?.active_tab?.filters?.ranking_preset || "most_recent";
-    if (isAiRankingPreset(activePreset) && typeof item.composite_score === "number") {
-      const jevChip = document.createElement("span");
-      jevChip.className = "jev-score-chip";
-      jevChip.textContent = `Jev ${item.composite_score.toFixed(0)}%`;
-      if (item.jev) {
-        jevChip.title = t("review.jevBadgeTitle", {
-          clarity: (item.jev.clarity_score * 100).toFixed(0),
-          specificity: (item.jev.specificity_score * 100).toFixed(0),
-          warmth: (item.jev.warmth_score * 100).toFixed(0),
-        });
-      }
-      metaRow.appendChild(jevChip);
-    }
-
-    const dateSpan = document.createElement("span");
-    dateSpan.textContent = formatDate(rev.published_at, rev.raw_time_label);
-    metaRow.appendChild(dateSpan);
-
-    const langCluster = document.createElement("span");
-    langCluster.className = "lang-tag-cluster";
-    langCluster.appendChild(createLanguageFlagEl(rev.detected_lang));
-    langCluster.appendChild(createLangTagSelectEl(rev.detected_lang, rev.author_name));
-    metaRow.appendChild(langCluster);
-
-    const bodyWrap = document.createElement("div");
-    bodyWrap.className = "rev-body-wrap";
-
-    const textP = document.createElement("p");
-    textP.className = `rev-verbatim-text${isExpanded ? "" : " is-clamped"}`;
-    textP.textContent = rev.original_text || t("review.emptyText");
-    bodyWrap.appendChild(textP);
-
-    if (rev.translated_text) {
-      const trNote = document.createElement("p");
-      trNote.className = `rev-sub-note${isExpanded ? "" : " is-clamped-sub"}`;
-      trNote.textContent = t("review.googleTransNote", { text: rev.translated_text });
-      bodyWrap.appendChild(trNote);
-    }
-    if (rev.owner_reply_text) {
-      const repNote = document.createElement("p");
-      repNote.className = `rev-sub-note${isExpanded ? "" : " is-clamped-sub"}`;
-      repNote.textContent = t("review.ownerReplyNote", { text: rev.owner_reply_text });
-      bodyWrap.appendChild(repNote);
-    }
-
-    li.append(topRow, metaRow, bodyWrap);
-    return li;
   }
 
   function getOrUpdateCandidateCardEl(item, selectedOrderMap, showAiBadges) {
@@ -1762,30 +1606,15 @@
       candidateSentinelLi.remove();
     }
 
-    scheduleTruncationSync(false, true);
-  }
-
-  function renderSelectedReviewsList(selectedReviews, activeTab) {
-    document.getElementById("selected-count-badge").textContent = String(selectedReviews.length);
-    const selUl = document.getElementById("selected-reviews-list");
-    const frag = document.createDocumentFragment();
-
-    if (selectedReviews.length === 0) {
-      const emptyLi = document.createElement("li");
-      emptyLi.className = "helper-caption selected-empty-drop-hint";
-      emptyLi.textContent = t("selected.empty");
-      frag.appendChild(emptyLi);
-    } else {
-      selectedReviews.forEach((item, idx) => {
-        frag.appendChild(buildSelectedReviewListItem(item, idx, selectedReviews.length));
-      });
-    }
-    selUl.replaceChildren(frag);
-    scheduleTruncationSync(true, false);
+    scheduleTruncationSync(true);
   }
 
   function renderCandidateReviewsList(rankedReviews, activeTab, profile) {
     document.getElementById("candidate-count-badge").textContent = String(rankedReviews.length);
+    const clearBtn = document.getElementById("btn-clear-selected");
+    if (clearBtn) {
+      clearBtn.disabled = !activeTab.selected_review_ids || activeTab.selected_review_ids.length === 0;
+    }
     if (profile) {
       document.getElementById("source-caption").textContent = formatSourceLabel(
         profile.source_label
@@ -1846,8 +1675,7 @@
     appendNextCandidateBatch(CANDIDATE_BATCH_SIZE);
   }
 
-  function renderReviewLists(selectedReviews, rankedReviews, activeTab, profile) {
-    renderSelectedReviewsList(selectedReviews, activeTab);
+  function renderReviewLists(_selectedReviews, rankedReviews, activeTab, profile) {
     renderCandidateReviewsList(rankedReviews, activeTab, profile);
   }
 
@@ -1895,9 +1723,185 @@
     return hit;
   }
 
+  const PRIMARY_FLAG_LANGS = ["en", "it", "fr", "de", "es", "pt", "nl", "und"];
+  const SUPPORTS_NATIVE_POPOVER = Object.hasOwn(HTMLElement.prototype, "popover");
+  const SUPPORTS_ANCHOR_POS =
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    CSS.supports("position-area: block-end");
+
+  function clearPreviewFlagPopoverState() {
+    if (state.flagPopoverAnchorEl) {
+      state.flagPopoverAnchorEl.classList.remove("is-flag-popover-anchor");
+      state.flagPopoverAnchorEl = null;
+    }
+    state.flagPopoverReviewId = null;
+  }
+
+  function closePreviewFlagPopover() {
+    const pop = document.getElementById("preview-flag-popover");
+    if (pop) {
+      if (SUPPORTS_NATIVE_POPOVER) {
+        if (pop.matches(":popover-open")) {
+          pop.hidePopover();
+        }
+      } else {
+        pop.hidden = true;
+      }
+      pop.classList.remove("is-js-positioned");
+    }
+    clearPreviewFlagPopoverState();
+  }
+
+  function positionPreviewFlagPopoverFallback(pop, anchorEl) {
+    const ar = anchorEl.getBoundingClientRect();
+    const pr = pop.getBoundingClientRect();
+    const margin = 10;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = ar.left;
+    if (left + pr.width > vw - margin) {
+      left = Math.max(margin, ar.right - pr.width);
+    }
+    if (left < margin) left = margin;
+
+    let top = ar.bottom + 6;
+    if (top + pr.height > vh - margin) {
+      const aboveTop = ar.top - pr.height - 6;
+      top = aboveTop >= margin ? aboveTop : Math.max(margin, vh - pr.height - margin);
+    }
+
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function openPreviewFlagPopover(reviewId, anchorEl) {
+    const pop = document.getElementById("preview-flag-popover");
+    if (!pop || !anchorEl) return;
+
+    if (state.flagPopoverSkipNextClickId === reviewId) {
+      state.flagPopoverSkipNextClickId = null;
+      return;
+    }
+    state.flagPopoverSkipNextClickId = null;
+
+    const isAlreadyOpen =
+      state.flagPopoverReviewId === reviewId &&
+      (SUPPORTS_NATIVE_POPOVER ? pop.matches(":popover-open") : !pop.hidden);
+    if (isAlreadyOpen) {
+      closePreviewFlagPopover();
+      return;
+    }
+
+    closePreviewFlagPopover();
+
+    const rev = state.reviewById.get(reviewId);
+    if (!rev) return;
+    const currentLang = String(rev.detected_lang || "und").trim().toLowerCase() || "und";
+    const author = rev.author_name || `#${reviewId}`;
+
+    // Build primary list: store languages + common languages + current review lang + und
+    const primarySet = new Set();
+    const primaryCodes = [];
+    const addPrimary = (code) => {
+      const c = String(code || "").trim().toLowerCase();
+      if (!c || primarySet.has(c)) return;
+      primarySet.add(c);
+      primaryCodes.push(c);
+    };
+    if (currentLang !== "und") addPrimary(currentLang);
+    for (const lc of state.workspace?.language_counts || []) {
+      if (lc && lc.code && lc.code !== "und") addPrimary(lc.code);
+    }
+    for (const code of PRIMARY_FLAG_LANGS) {
+      if (code !== "und") addPrimary(code);
+    }
+    addPrimary("und");
+
+    const moreCodes = Object.keys(CLIENT_LANG_NAMES).filter((c) => !primarySet.has(c));
+
+    const header = document.createElement("div");
+    header.className = "preview-flag-popover-header";
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "preview-flag-popover-title";
+    titleSpan.textContent = t("preview.flagPickerHeading", { author });
+    header.appendChild(titleSpan);
+
+    const buildOptionBtn = (code) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preview-flag-option";
+      btn.dataset.langCode = code;
+      btn.setAttribute("aria-pressed", code === currentLang ? "true" : "false");
+      btn.appendChild(createLanguageFlagEl(code));
+      const lbl = document.createElement("span");
+      lbl.className = "preview-flag-option-label";
+      const labelText =
+        code === "und"
+          ? t("review.langUnd")
+          : formatLangName(code, CLIENT_LANG_NAMES[code] || code.toUpperCase());
+      lbl.textContent = labelText;
+      btn.appendChild(lbl);
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closePreviewFlagPopover();
+        if (code !== currentLang) {
+          handleReviewLangTagChange(reviewId, code);
+        }
+      });
+      return btn;
+    };
+
+    const grid = document.createElement("div");
+    grid.className = "preview-flag-grid";
+    for (const code of primaryCodes) {
+      grid.appendChild(buildOptionBtn(code));
+    }
+
+    pop.replaceChildren(header, grid);
+
+    if (moreCodes.length > 0) {
+      const details = document.createElement("details");
+      details.className = "preview-flag-more";
+      const summary = document.createElement("summary");
+      summary.textContent = t("preview.moreLanguages");
+      const moreGrid = document.createElement("div");
+      moreGrid.className = "preview-flag-grid";
+      for (const code of moreCodes) {
+        moreGrid.appendChild(buildOptionBtn(code));
+      }
+      details.append(summary, moreGrid);
+      pop.appendChild(details);
+    }
+
+    anchorEl.classList.add("is-flag-popover-anchor");
+    state.flagPopoverReviewId = reviewId;
+    state.flagPopoverAnchorEl = anchorEl;
+
+    if (!SUPPORTS_ANCHOR_POS) {
+      pop.classList.add("is-js-positioned");
+    } else {
+      pop.classList.remove("is-js-positioned");
+      pop.style.left = "";
+      pop.style.top = "";
+    }
+
+    if (SUPPORTS_NATIVE_POPOVER) {
+      pop.showPopover();
+    } else {
+      pop.hidden = false;
+    }
+
+    if (!SUPPORTS_ANCHOR_POS) {
+      positionPreviewFlagPopoverFallback(pop, anchorEl);
+    }
+  }
+
   function renderPosterInteractiveOverlay() {
     const overlay = document.getElementById("poster-interactive-overlay");
     if (!overlay) return;
+    closePreviewFlagPopover();
     overlay.replaceChildren();
 
     if (!state.workspace || !state.workspace.render) {
@@ -1914,6 +1918,7 @@
       for (const slot of slots) {
         const rev = state.reviewById.get(slot.review_id);
         const author = rev ? rev.author_name : `#${slot.index + 1}`;
+        const langCode = String(rev?.detected_lang || "und").trim().toLowerCase() || "und";
 
         const hit = document.createElement("div");
         hit.className = "sheet-card-hitbox";
@@ -1925,8 +1930,34 @@
         hit.style.width = `${(slot.width_pt * scale).toFixed(1)}px`;
         hit.style.height = `${(slot.height_pt * scale).toFixed(1)}px`;
 
+        hit.addEventListener("pointerdown", () => {
+          if (state.flagPopoverReviewId === slot.review_id) {
+            state.flagPopoverSkipNextClickId = slot.review_id;
+          }
+        });
+
+        hit.addEventListener("click", (e) => {
+          if (e.target.closest(".sheet-remove-btn")) return;
+          e.stopPropagation();
+          openPreviewFlagPopover(slot.review_id, hit);
+        });
+
         const bar = document.createElement("div");
         bar.className = "sheet-card-hover-bar";
+
+        const flagBtn = document.createElement("button");
+        flagBtn.type = "button";
+        flagBtn.className = "sheet-flag-btn";
+        flagBtn.title = t("preview.flagBtnTitle", { author });
+        flagBtn.setAttribute("aria-label", t("preview.flagBtnTitle", { author }));
+        flagBtn.appendChild(createLanguageFlagEl(langCode));
+        const flagCodeSpan = document.createElement("span");
+        flagCodeSpan.textContent = langCode === "und" ? "—" : langCode.toUpperCase();
+        flagBtn.appendChild(flagCodeSpan);
+        flagBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openPreviewFlagPopover(slot.review_id, hit);
+        });
 
         const chip = document.createElement("span");
         chip.className = "sheet-slot-chip";
@@ -1943,7 +1974,7 @@
           toggleReviewSelection(slot.review_id, false);
         });
 
-        bar.append(chip, rmBtn);
+        bar.append(flagBtn, chip, rmBtn);
         hit.appendChild(bar);
         overlay.appendChild(hit);
       }
@@ -2107,7 +2138,7 @@
           const nextW = entry ? Math.round(entry.contentRect.width) : Math.round(leftPane.clientWidth);
           if (nextW > 0 && nextW !== state.leftPaneWidth) {
             state.leftPaneWidth = nextW;
-            scheduleTruncationSync(true, true);
+            scheduleTruncationSync(true);
           }
         }).observe(leftPane);
       }
@@ -2154,27 +2185,12 @@
     updateActiveTab({ selected_review_ids: next });
   }
 
-  function moveSelectedReview(idx, delta) {
-    moveSelectedReviewToIndex(idx, idx + delta);
-  }
-
-  function moveSelectedReviewToIndex(idx, target) {
-    if (!state.workspace) return;
-    const ids = [...state.workspace.active_tab.selected_review_ids];
-    if (idx < 0 || idx >= ids.length || target < 0 || target >= ids.length || idx === target) {
-      return;
-    }
-    const [moved] = ids.splice(idx, 1);
-    ids.splice(target, 0, moved);
-    updateActiveTab({ selected_review_ids: ids });
-  }
-
   // =========================================================================
   // Resource-Efficient, Consistent-Size Pointer Drag-and-Drop Engine
   // Supports:
   //   1. Reordering placed cards directly on the output sheet
-  //   2. Dragging reviews from the left column (Section 2 or 3) onto the sheet
-  //   3. Dragging reviews into / within Section 2 ("Highlighted on This Page")
+  //   2. Dragging reviews from Matching Reviews onto the sheet
+  //   3. Dragging a placed card off the sheet to remove it
   // =========================================================================
   function estimateWrappedLineCount(text, maxWidthPt, fontPt) {
     const safeMax = Math.max(maxWidthPt, 36);
@@ -2264,10 +2280,6 @@
     sheetHighlightBadgeEl.className = "drop-slot-badge";
     sheetHighlightEl.appendChild(sheetHighlightBadgeEl);
 
-    const leftSlotFrameEl = document.createElement("li");
-    leftSlotFrameEl.className = "left-drop-slot-frame";
-    leftSlotFrameEl.setAttribute("aria-hidden", "true");
-
     document.addEventListener(
       "click",
       (e) => {
@@ -2296,6 +2308,7 @@
     });
 
     function prepareActiveDragSession(d) {
+      closePreviewFlagPopover();
       if (state.previewMode === "qr_card" && state.workspace) {
         state.previewMode = "main_poster";
         syncPreviewModeButtons();
@@ -2406,22 +2419,6 @@
       }
       sheetHighlightEl.hidden = true;
 
-      // Cache left selected-list geometry once so pointermove never forces reflow
-      const selListEl = document.getElementById("selected-reviews-list");
-      const selBodyEl = document.getElementById("selected-section-body");
-      const selCardEl = document.getElementById("selected-list-card");
-      const selVisible = Boolean(selBodyEl && !selBodyEl.hidden && selListEl);
-      const selDropRect = selCardEl ? selCardEl.getBoundingClientRect() : null;
-      const selItemNodes = selVisible
-        ? [...selListEl.querySelectorAll(".review-item[data-review-id]")].filter(
-            (el) => Number(el.dataset.reviewId) !== d.reviewId
-          )
-        : [];
-      const selItemMidYs = selItemNodes.map((el) => {
-        const r = el.getBoundingClientRect();
-        return r.top + r.height * 0.5;
-      });
-
       // Dim source elements subtly
       d.sourceEl.classList.add("is-drag-source");
       const svgCardGroup = document.querySelector(
@@ -2450,11 +2447,6 @@
       d.cardHeightFor = cardHeightFor;
       d.anchorX = anchorX;
       d.anchorY = anchorY;
-      d.selListEl = selListEl;
-      d.selVisible = selVisible;
-      d.selDropRect = selDropRect;
-      d.selItemNodes = selItemNodes;
-      d.selItemMidYs = selItemMidYs;
       d.svgCardGroup = svgCardGroup;
       d.sheetHitbox = sheetHitbox;
       d.lastZone = null;
@@ -2623,23 +2615,6 @@
         // Dragging a review off the main page in any direction removes it on drop
         nextZone = "remove";
         nextIndex = -1;
-      } else if (
-        drag.selVisible &&
-        drag.selDropRect &&
-        x >= drag.selDropRect.left &&
-        x <= drag.selDropRect.right &&
-        y >= drag.selDropRect.top &&
-        y <= drag.selDropRect.bottom
-      ) {
-        nextZone = "selected_list";
-        let idx = drag.selItemMidYs.length;
-        for (let i = 0; i < drag.selItemMidYs.length; i++) {
-          if (y < drag.selItemMidYs[i]) {
-            idx = i;
-            break;
-          }
-        }
-        nextIndex = idx;
       }
 
       // 3. Only mutate drop-target indicator DOM when target zone or slot index changes!
@@ -2660,7 +2635,6 @@
       }
 
       if (nextZone === "sheet") {
-        if (leftSlotFrameEl.parentElement) leftSlotFrameEl.remove();
         const rectPt = computeSheetHighlightRectPt(drag, nextIndex);
         const pxX = Math.round(rectPt.xPt * drag.pxPerPt);
         const pxY = Math.round(rectPt.yPt * drag.pxPerPt);
@@ -2672,13 +2646,8 @@
         sheetHighlightEl.style.transform = `translate3d(${pxX}px, ${pxY}px, 0)`;
         sheetHighlightBadgeEl.textContent = t("drag.slotBadge", { num: nextIndex + 1 });
         sheetHighlightEl.hidden = false;
-      } else if (nextZone === "selected_list" && drag.selListEl) {
-        sheetHighlightEl.hidden = true;
-        const refNode = drag.selItemNodes[nextIndex] || null;
-        drag.selListEl.insertBefore(leftSlotFrameEl, refNode);
       } else {
         sheetHighlightEl.hidden = true;
-        if (leftSlotFrameEl.parentElement) leftSlotFrameEl.remove();
       }
     }
 
@@ -2697,7 +2666,6 @@
       ghostFrameEl.classList.remove("is-removing");
       ghostRemoveBadgeEl.hidden = true;
       sheetHighlightEl.hidden = true;
-      if (leftSlotFrameEl.parentElement) leftSlotFrameEl.remove();
       d.sourceEl.classList.remove("is-drag-source");
       if (d.svgCardGroup) d.svgCardGroup.classList.remove("is-drag-source-svg");
       if (d.sheetHitbox) d.sheetHitbox.classList.remove("is-drag-source");
@@ -2733,7 +2701,7 @@
 
     document.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !state.workspace) return;
-      if (e.target.closest("button, select, input, textarea, a")) return;
+      if (e.target.closest("button, select, input, textarea, a, #preview-flag-popover")) return;
 
       const sheetHit = e.target.closest(".sheet-card-hitbox[data-review-id]");
       const listItem = sheetHit ? null : e.target.closest(".review-item[data-review-id]");
@@ -2751,11 +2719,7 @@
       drag = {
         pointerId: e.pointerId,
         reviewId,
-        sourceKind: sheetHit
-          ? "sheet"
-          : sourceEl.dataset.section === "selected"
-            ? "selected"
-            : "candidate",
+        sourceKind: sheetHit ? "sheet" : "candidate",
         sourceEl,
         startX: e.clientX,
         startY: e.clientY,
@@ -3241,14 +3205,6 @@
         } else if (action === "toggle-pick") {
           const isPicked = actionBtn.getAttribute("aria-pressed") === "true";
           toggleReviewSelection(revId, !isPicked);
-        } else if (action === "remove") {
-          toggleReviewSelection(revId, false);
-        } else if (action === "move-first") {
-          moveSelectedReviewToIndex(Number(li.dataset.selectedIndex), 0);
-        } else if (action === "move-up") {
-          moveSelectedReview(Number(li.dataset.selectedIndex), -1);
-        } else if (action === "move-down") {
-          moveSelectedReview(Number(li.dataset.selectedIndex), 1);
         }
         return;
       }
@@ -3271,12 +3227,37 @@
       handleReviewLangTagChange(Number(li.dataset.reviewId), sel.value);
     };
 
-    const selListEl = document.getElementById("selected-reviews-list");
     const candListEl = document.getElementById("candidate-reviews-list");
-    selListEl.addEventListener("click", handleReviewListClick);
-    selListEl.addEventListener("change", handleReviewListChange);
     candListEl.addEventListener("click", handleReviewListClick);
     candListEl.addEventListener("change", handleReviewListChange);
+
+    // Preview flag picker popover dismissal cleanup
+    const flagPopoverEl = document.getElementById("preview-flag-popover");
+    if (flagPopoverEl) {
+      if (SUPPORTS_NATIVE_POPOVER) {
+        flagPopoverEl.addEventListener("toggle", (e) => {
+          if (e.newState === "closed") {
+            clearPreviewFlagPopoverState();
+          }
+        });
+      } else {
+        flagPopoverEl.hidden = true;
+        document.addEventListener("click", (e) => {
+          if (
+            !flagPopoverEl.hidden &&
+            !flagPopoverEl.contains(e.target) &&
+            !e.target.closest(".sheet-card-hitbox")
+          ) {
+            closePreviewFlagPopover();
+          }
+        });
+        document.addEventListener("keydown", (e) => {
+          if (e.key === "Escape" && !flagPopoverEl.hidden) {
+            closePreviewFlagPopover();
+          }
+        });
+      }
+    }
 
     if (typeof IntersectionObserver === "function") {
       const leftPane = document.querySelector(".left-pane");
@@ -3404,6 +3385,7 @@
 
     // Preview mode switch (Main Poster vs Separate QR Card)
     const setPreviewMode = (mode) => {
+      closePreviewFlagPopover();
       state.previewMode = mode;
       syncPreviewModeButtons();
       if (state.workspace) {
@@ -3554,12 +3536,6 @@
       });
     };
     wireSectionCollapse("btn-toggle-filters", "filters-grid-body");
-    wireSectionCollapse("btn-toggle-selected", "selected-section-body", {
-      storageKey: "mbr_selected_collapsed",
-      onExpand: () => {
-        syncTruncationControls(document.getElementById("selected-reviews-list"));
-      },
-    });
 
     document.getElementById("check-owner-replies").addEventListener("change", (e) => {
       updateActiveTab({
