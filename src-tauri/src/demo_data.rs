@@ -7,13 +7,23 @@ pub struct DemoReviewSeed {
     pub warmth: f64,
 }
 
-pub fn default_demo_store_info(platform: Platform) -> (&'static str, &'static str, f64, i64, &'static str) {
+pub fn default_demo_store_info(
+    platform: Platform,
+) -> (
+    &'static str,
+    &'static str,
+    f64,
+    i64,
+    &'static str,
+    &'static str,
+) {
     match platform {
         Platform::GoogleMaps => (
             "Bottega del Caffè & Gelato",
             "Artisan Espresso · Gelateria · Pasticceria",
             4.7,
             184,
+            "https://g.page/r/BottegaCaffeGelatoDemo/review",
             "https://maps.google.com/?q=Bottega+del+Caffe+Gelato+Demo",
         ),
         Platform::Tripadvisor => (
@@ -22,6 +32,7 @@ pub fn default_demo_store_info(platform: Platform) -> (&'static str, &'static st
             4.7,
             246,
             "https://www.tripadvisor.com/UserReviewEdit-d000000-Osteria_Belvedere_Demo.html",
+            "https://www.tripadvisor.com/Restaurant_Review-g000000-d000000-Reviews-Osteria_Belvedere_Demo.html",
         ),
     }
 }

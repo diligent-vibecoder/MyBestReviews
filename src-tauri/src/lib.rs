@@ -280,7 +280,9 @@ pub async fn dispatch_api_request(
                     platform,
                     payload.get("store_name").and_then(|v| v.as_str()),
                     payload.get("store_subtitle").and_then(|v| v.as_str()),
+                    payload.get("store_subscript").and_then(|v| v.as_str()),
                     payload.get("review_qr_url").and_then(|v| v.as_str()),
+                    payload.get("read_reviews_qr_url").and_then(|v| v.as_str()),
                     payload.get("poster_locale").and_then(|v| v.as_str()),
                     payload.get("mode").and_then(|v| v.as_str()),
                 )
@@ -569,11 +571,17 @@ pub async fn dispatch_api_request(
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty());
+            let read_qr_override = payload
+                .get("read_reviews_qr_url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
 
             let final_name = name_override
                 .or(parsed.store_name.as_deref())
                 .unwrap_or("My Google Maps Store");
             let final_qr = qr_override.or(parsed.review_qr_url.as_deref());
+            let final_read_qr = read_qr_override.or(parsed.read_reviews_qr_url.as_deref());
             let now = Utc::now().to_rfc3339();
 
             state
@@ -585,6 +593,7 @@ pub async fn dispatch_api_request(
                     parsed.overall_rating,
                     parsed.total_review_count,
                     final_qr,
+                    final_read_qr,
                     &parsed.source_label,
                     &now,
                     &parsed.reviews,
@@ -637,6 +646,11 @@ pub async fn dispatch_api_request(
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty());
+            let read_qr_override = payload
+                .get("read_reviews_qr_url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
             let now = Utc::now().to_rfc3339();
 
             state
@@ -648,6 +662,7 @@ pub async fn dispatch_api_request(
                     parsed.overall_rating,
                     parsed.total_review_count,
                     qr_override.or(parsed.review_qr_url.as_deref()),
+                    read_qr_override.or(parsed.read_reviews_qr_url.as_deref()),
                     &parsed.source_label,
                     &now,
                     &parsed.reviews,
@@ -693,6 +708,11 @@ pub async fn dispatch_api_request(
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty());
+            let read_qr_override = payload
+                .get("read_reviews_qr_url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
             let now = Utc::now().to_rfc3339();
 
             state
@@ -704,6 +724,7 @@ pub async fn dispatch_api_request(
                     parsed.overall_rating,
                     parsed.total_review_count,
                     qr_override.or(parsed.review_qr_url.as_deref()),
+                    read_qr_override.or(parsed.read_reviews_qr_url.as_deref()),
                     &parsed.source_label,
                     &now,
                     &parsed.reviews,
@@ -740,6 +761,11 @@ pub async fn dispatch_api_request(
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty());
+            let read_qr_override = payload
+                .get("read_reviews_qr_url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
 
             let final_name = name_override
                 .or(parsed.store_name.as_deref())
@@ -755,6 +781,7 @@ pub async fn dispatch_api_request(
                     parsed.overall_rating,
                     parsed.total_review_count,
                     qr_override.or(parsed.review_qr_url.as_deref()),
+                    read_qr_override.or(parsed.read_reviews_qr_url.as_deref()),
                     &parsed.source_label,
                     &now,
                     &parsed.reviews,
@@ -818,9 +845,14 @@ pub async fn dispatch_api_request(
                 ("pdf", "application/pdf", pdf_bytes)
             };
 
-            let exports_dir = state.exports_dir();
-            std::fs::create_dir_all(&exports_dir)
-                .map_err(|e| (500, format!("Failed to create exports directory: {}", e)))?;
+            let prompt_save_dialog = payload
+                .get("prompt_save_dialog")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let save_to_disk = payload
+                .get("save_to_disk")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
 
             let date_tag = Utc::now().format("%Y%m%d-%H%M%S");
             let file_stem = if target == "qr_card" {
@@ -840,13 +872,89 @@ pub async fn dispatch_api_request(
                 )
             };
             let file_name = format!("{}.{}", file_stem, ext);
+
+            if prompt_save_dialog {
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .set_file_name(&file_name)
+                    .add_filter(
+                        if ext == "svg" {
+                            "SVG Vector Image"
+                        } else {
+                            "PDF Document"
+                        },
+                        &[ext],
+                    );
+                if let Some(default_dir) = dirs::desktop_dir()
+                    .or_else(dirs::document_dir)
+                    .or_else(dirs::home_dir)
+                {
+                    dialog = dialog.set_directory(default_dir);
+                }
+
+                let Some(handle) = dialog.save_file().await else {
+                    return Ok(json!({ "cancelled": true }));
+                };
+
+                let mut out_path = handle.path().to_path_buf();
+                let has_matching_ext = out_path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.eq_ignore_ascii_case(ext))
+                    .unwrap_or(false);
+                if !has_matching_ext {
+                    let mut os_str = out_path.into_os_string();
+                    os_str.push(".");
+                    os_str.push(ext);
+                    out_path = PathBuf::from(os_str);
+                }
+
+                std::fs::write(&out_path, &out_bytes)
+                    .map_err(|e| (500, format!("Failed writing export file: {}", e)))?;
+
+                let chosen_name = out_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&file_name)
+                    .to_string();
+                let saved_dir = out_path
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+
+                return Ok(json!({
+                    "cancelled": false,
+                    "file_name": chosen_name,
+                    "saved_path": out_path.to_string_lossy(),
+                    "saved_dir": saved_dir,
+                    "exports_dir": saved_dir,
+                    "mime_type": mime,
+                    "fit_report": rendered.fit_report,
+                }));
+            }
+
+            if !save_to_disk {
+                return Ok(json!({
+                    "cancelled": false,
+                    "file_name": file_name,
+                    "mime_type": mime,
+                    "bytes_b64": B64.encode(&out_bytes),
+                    "fit_report": rendered.fit_report,
+                }));
+            }
+
+            let exports_dir = state.exports_dir();
+            std::fs::create_dir_all(&exports_dir)
+                .map_err(|e| (500, format!("Failed to create exports directory: {}", e)))?;
+
             let out_path = exports_dir.join(&file_name);
             std::fs::write(&out_path, &out_bytes)
                 .map_err(|e| (500, format!("Failed writing export file: {}", e)))?;
 
             Ok(json!({
+                "cancelled": false,
                 "file_name": file_name,
                 "saved_path": out_path.to_string_lossy(),
+                "saved_dir": exports_dir.to_string_lossy(),
                 "exports_dir": exports_dir.to_string_lossy(),
                 "mime_type": mime,
                 "bytes_b64": B64.encode(&out_bytes),
@@ -855,10 +963,23 @@ pub async fn dispatch_api_request(
         }
 
         ("POST", "/api/exports/open-folder") => {
-            let dir = state.exports_dir();
-            let _ = std::fs::create_dir_all(&dir);
+            let requested_dir = payload
+                .get("folder_path")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir());
+            let dir = match requested_dir {
+                Some(d) => d,
+                None => {
+                    let fallback = state.exports_dir();
+                    let _ = std::fs::create_dir_all(&fallback);
+                    fallback
+                }
+            };
             open::that(&dir)
-                .map_err(|e| (500, format!("Could not open exports folder '{}': {}", dir.display(), e)))?;
+                .map_err(|e| (500, format!("Could not open folder '{}': {}", dir.display(), e)))?;
             Ok(json!({ "opened": dir.to_string_lossy() }))
         }
 
@@ -1114,6 +1235,27 @@ mod tests {
             "es"
         );
         assert_eq!(detect_review_language("Top!", None), "und");
+        // Reviews under 5 words always go to "und" ("Short"), even with a platform hint
+        assert_eq!(
+            detect_review_language("Good coffee, nice place.", Some("en")),
+            "und"
+        );
+        assert_eq!(
+            detect_review_language("Ottimo caffè, bravi!", Some("it")),
+            "und"
+        );
+        // Language display names cover all detected European/global languages without falling back to "Other"
+        for (code, expected) in [
+            ("fi", "Suomi"),
+            ("ro", "Română"),
+            ("cs", "Čeština"),
+            ("hu", "Magyar"),
+            ("no", "Norsk"),
+            ("tr", "Türkçe"),
+            ("und", "Short"),
+        ] {
+            assert_eq!(crate::language::language_display_name(code), expected);
+        }
     }
 
     #[tokio::test]
@@ -1792,7 +1934,17 @@ mod tests {
             for r in &reviews {
                 by_lang.entry(r.detected_lang.clone()).or_default().push(r);
             }
-            assert_eq!(by_lang.len(), 3, "Expected exactly 3 demo languages on {}", plat_str);
+            assert!(
+                by_lang.contains_key("und"),
+                "Expected <5-word demo reviews to be bucketed into 'und' (Short) on {}",
+                plat_str
+            );
+            assert_eq!(
+                by_lang.len(),
+                4,
+                "Expected 3 demo languages (en, it, fr) + 'und' (Short) on {}",
+                plat_str
+            );
             for lang in ["en", "it", "fr"] {
                 let set = by_lang.get(lang).expect("Missing expected language set");
                 assert!(

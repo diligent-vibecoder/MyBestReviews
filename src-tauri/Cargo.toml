@@ -1,6 +1,6 @@
 [package]
 name = "mybestreviews"
-version = "0.3.1"
+version = "0.4.0"
 license = "CC0-1.0"
 repository = "https://github.com/diligent-vibecoder/MyBestReviews"
 description = "Storefront review showcase and vector PDF/SVG poster generator for Google Maps & TripAdvisor"
@@ -43,6 +43,7 @@ chrono = { version = "0.4.41", features = ["serde"] }
 clap = { version = "4.5.26", features = ["derive"] }
 dirs = "6.0.0"
 open = "5.3.3"
+rfd = "0.15"
 whatlang = "0.16.4"
 qrcode = { version = "0.14.1", default-features = false }
 svg2pdf = "0.13.0"

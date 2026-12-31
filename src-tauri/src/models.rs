@@ -40,9 +40,13 @@ pub struct StoreProfile {
     pub mode: String, // "demo" | "live"
     pub store_name: String,
     pub store_subtitle: String,
+    #[serde(default)]
+    pub store_subscript: String,
     pub overall_rating: f64,
     pub total_review_count: i64,
     pub review_qr_url: String,
+    #[serde(default)]
+    pub read_reviews_qr_url: String,
     pub poster_locale: String, // "en" | "it" | "fr" | "de" | "es" | "pt" | "nl"
     pub source_label: String,
     pub captured_at: String,
@@ -219,6 +223,8 @@ pub struct SelectionLayout {
     #[serde(default = "default_true")]
     pub show_qr_on_main: bool,
     #[serde(default)]
+    pub show_read_qr_on_main: bool,
+    #[serde(default)]
     pub show_owner_replies: bool,
     #[serde(default)]
     pub use_google_translation: bool,
@@ -258,6 +264,7 @@ impl Default for SelectionLayout {
             font_mode: default_font_mode(),
             manual_font_pt: default_manual_font_pt(),
             show_qr_on_main: true,
+            show_read_qr_on_main: false,
             show_owner_replies: false,
             use_google_translation: false,
             show_language_flags: true,
@@ -319,7 +326,7 @@ pub struct PosterCardSlot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PosterEditHotspot {
-    /// "store_info" | "qr_url"
+    /// "store_info" | "qr_url" | "read_qr_url"
     pub kind: String,
     pub x_pt: f32,
     pub y_pt: f32,

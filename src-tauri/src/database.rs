@@ -1,4 +1,5 @@
 use crate::demo_data::{build_demo_reviews, default_demo_store_info};
+use crate::language::{detect_review_language, is_short_review_text};
 use crate::models::{
     JevScore, NewReviewInput, Platform, Review, ReviewWithScore, SelectionFilters, SelectionLayout,
     SelectionTab, StoreProfile,
@@ -28,6 +29,7 @@ impl Database {
         if seed_demo {
             db.ensure_demo_seeded()?;
         }
+        db.normalize_review_languages()?;
         Ok(db)
     }
 
@@ -58,9 +60,11 @@ impl Database {
                 mode TEXT NOT NULL DEFAULT 'demo',
                 store_name TEXT NOT NULL,
                 store_subtitle TEXT NOT NULL DEFAULT '',
+                store_subscript TEXT NOT NULL DEFAULT '',
                 overall_rating REAL NOT NULL DEFAULT 4.8,
                 total_review_count INTEGER NOT NULL DEFAULT 100,
                 review_qr_url TEXT NOT NULL DEFAULT '',
+                read_reviews_qr_url TEXT NOT NULL DEFAULT '',
                 poster_locale TEXT NOT NULL DEFAULT 'en',
                 source_label TEXT NOT NULL DEFAULT 'Demo Sample Dataset',
                 captured_at TEXT NOT NULL,
@@ -119,6 +123,83 @@ impl Database {
             "#,
         )
         .map_err(|e| format!("Failed to initialize SQLite schema: {}", e))?;
+
+        // Backwards-compatible migrations for columns added in newer releases
+        let existing_cols: std::collections::HashSet<String> = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(store_profiles)")
+                .map_err(|e| format!("Failed to inspect store_profiles schema: {}", e))?;
+            let cols = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| format!("Failed to read store_profiles columns: {}", e))?;
+            cols.flatten().collect()
+        };
+        if !existing_cols.contains("read_reviews_qr_url") {
+            conn.execute(
+                "ALTER TABLE store_profiles ADD COLUMN read_reviews_qr_url TEXT NOT NULL DEFAULT ''",
+                [],
+            )
+            .map_err(|e| format!("Failed migrating store_profiles.read_reviews_qr_url: {}", e))?;
+        }
+        if !existing_cols.contains("store_subscript") {
+            conn.execute(
+                "ALTER TABLE store_profiles ADD COLUMN store_subscript TEXT NOT NULL DEFAULT ''",
+                [],
+            )
+            .map_err(|e| format!("Failed migrating store_profiles.store_subscript: {}", e))?;
+        }
+
+        Ok(())
+    }
+
+    /// Ensures existing non-overridden reviews follow the `< 5 words => "und" (Short)` rule
+    /// and re-detects any 5+ word reviews that were previously left as `"und"`.
+    fn normalize_review_languages(&self) -> Result<(), String> {
+        let mut conn = self.open_conn()?;
+        let rows_to_check: Vec<(i64, String, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, original_text, detected_lang FROM reviews WHERE lang_overridden = 0")
+                .map_err(|e| format!("Failed preparing review language normalization: {}", e))?;
+            let mapped = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .map_err(|e| format!("Failed querying reviews for language normalization: {}", e))?;
+            let mut out = Vec::new();
+            for item in mapped {
+                out.push(item.map_err(|e| format!("Row decode error: {}", e))?);
+            }
+            out
+        };
+
+        let mut updates: Vec<(i64, String)> = Vec::new();
+        for (id, text, cur_lang) in rows_to_check {
+            if is_short_review_text(&text) {
+                if cur_lang != "und" {
+                    updates.push((id, "und".to_string()));
+                }
+            } else if cur_lang == "und" {
+                let redetected = detect_review_language(&text, None);
+                if redetected != "und" {
+                    updates.push((id, redetected));
+                }
+            }
+        }
+
+        if !updates.is_empty() {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("Failed starting language normalization tx: {}", e))?;
+            {
+                let mut upd = tx
+                    .prepare("UPDATE reviews SET detected_lang = ?1 WHERE id = ?2")
+                    .map_err(|e| format!("Failed preparing language update: {}", e))?;
+                for (id, next_lang) in updates {
+                    upd.execute(params![next_lang, id])
+                        .map_err(|e| format!("Failed updating review language: {}", e))?;
+                }
+            }
+            tx.commit()
+                .map_err(|e| format!("Failed committing language normalization tx: {}", e))?;
+        }
         Ok(())
     }
 
@@ -126,7 +207,8 @@ impl Database {
         for platform in [Platform::GoogleMaps, Platform::Tripadvisor] {
             let p_str = platform.as_str();
             let now = Utc::now().to_rfc3339();
-            let (name, subtitle, rating, total_count, qr_url) = default_demo_store_info(platform);
+            let (name, subtitle, rating, total_count, qr_url, read_qr_url) =
+                default_demo_store_info(platform);
 
             {
                 let conn = self.open_conn()?;
@@ -143,12 +225,19 @@ impl Database {
                     conn.execute(
                         "INSERT INTO store_profiles (
                             platform, mode, store_name, store_subtitle, overall_rating,
-                            total_review_count, review_qr_url, poster_locale, source_label,
+                            total_review_count, review_qr_url, read_reviews_qr_url, poster_locale, source_label,
                             captured_at, credentials_json
-                         ) VALUES (?1, 'demo', ?2, ?3, ?4, ?5, ?6, 'en', 'Demo Sample Dataset', ?7, '{}')",
-                        params![p_str, name, subtitle, rating, total_count, qr_url, now],
+                         ) VALUES (?1, 'demo', ?2, ?3, ?4, ?5, ?6, ?7, 'en', 'Demo Sample Dataset', ?8, '{}')",
+                        params![p_str, name, subtitle, rating, total_count, qr_url, read_qr_url, now],
                     )
                     .map_err(|e| format!("Insert demo store_profile failed: {}", e))?;
+                } else {
+                    // Backfill read_reviews_qr_url on upgraded DBs if still empty
+                    conn.execute(
+                        "UPDATE store_profiles SET read_reviews_qr_url = ?1 WHERE platform = ?2 AND read_reviews_qr_url = ''",
+                        params![read_qr_url, p_str],
+                    )
+                    .map_err(|e| format!("Backfill read_reviews_qr_url failed: {}", e))?;
                 }
             }
 
@@ -313,8 +402,8 @@ impl Database {
         let live_cnt = self.count_reviews(platform, false)?;
         let demo_cnt = self.count_reviews(platform, true)?;
         conn.query_row(
-            "SELECT platform, mode, store_name, store_subtitle, overall_rating,
-                    total_review_count, review_qr_url, poster_locale, source_label, captured_at
+            "SELECT platform, mode, store_name, store_subtitle, store_subscript, overall_rating,
+                    total_review_count, review_qr_url, read_reviews_qr_url, poster_locale, source_label, captured_at
              FROM store_profiles WHERE platform = ?1",
             params![platform.as_str()],
             |row| {
@@ -323,12 +412,14 @@ impl Database {
                     mode: row.get(1)?,
                     store_name: row.get(2)?,
                     store_subtitle: row.get(3)?,
-                    overall_rating: row.get(4)?,
-                    total_review_count: row.get(5)?,
-                    review_qr_url: row.get(6)?,
-                    poster_locale: row.get(7)?,
-                    source_label: row.get(8)?,
-                    captured_at: row.get(9)?,
+                    store_subscript: row.get(4)?,
+                    overall_rating: row.get(5)?,
+                    total_review_count: row.get(6)?,
+                    review_qr_url: row.get(7)?,
+                    read_reviews_qr_url: row.get(8)?,
+                    poster_locale: row.get(9)?,
+                    source_label: row.get(10)?,
+                    captured_at: row.get(11)?,
                     has_live_reviews: live_cnt > 0,
                     live_review_count: live_cnt,
                     demo_review_count: demo_cnt,
@@ -361,12 +452,15 @@ impl Database {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_store_display_settings(
         &self,
         platform: Platform,
         store_name: Option<&str>,
         store_subtitle: Option<&str>,
+        store_subscript: Option<&str>,
         review_qr_url: Option<&str>,
+        read_reviews_qr_url: Option<&str>,
         poster_locale: Option<&str>,
         mode: Option<&str>,
     ) -> Result<StoreProfile, String> {
@@ -393,9 +487,15 @@ impl Database {
         let next_sub = store_subtitle
             .map(|s| s.trim().to_string())
             .unwrap_or(current.store_subtitle);
+        let next_subscr = store_subscript
+            .map(|s| s.trim().to_string())
+            .unwrap_or(current.store_subscript);
         let next_qr = review_qr_url
             .map(|s| s.trim().to_string())
             .unwrap_or(current.review_qr_url);
+        let next_read_qr = read_reviews_qr_url
+            .map(|s| s.trim().to_string())
+            .unwrap_or(current.read_reviews_qr_url);
         let next_locale = poster_locale
             .map(|s| s.trim().to_lowercase())
             .filter(|s| !s.is_empty())
@@ -404,13 +504,15 @@ impl Database {
         let conn = self.open_conn()?;
         conn.execute(
             "UPDATE store_profiles
-             SET mode = ?1, store_name = ?2, store_subtitle = ?3, review_qr_url = ?4, poster_locale = ?5
-             WHERE platform = ?6",
+             SET mode = ?1, store_name = ?2, store_subtitle = ?3, store_subscript = ?4, review_qr_url = ?5, read_reviews_qr_url = ?6, poster_locale = ?7
+             WHERE platform = ?8",
             params![
                 next_mode,
                 next_name,
                 next_sub,
+                next_subscr,
                 next_qr,
+                next_read_qr,
                 next_locale,
                 platform.as_str()
             ],
@@ -429,6 +531,7 @@ impl Database {
         overall_rating: f64,
         total_review_count: i64,
         review_qr_url: Option<&str>,
+        read_reviews_qr_url: Option<&str>,
         source_label: &str,
         captured_at: &str,
         reviews: &[NewReviewInput],
@@ -463,6 +566,11 @@ impl Database {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
             .unwrap_or(current.review_qr_url);
+        let clean_read_qr = read_reviews_qr_url
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or(current.read_reviews_qr_url);
 
         {
             let conn = self.open_conn()?;
@@ -474,15 +582,17 @@ impl Database {
                      overall_rating = ?3,
                      total_review_count = ?4,
                      review_qr_url = ?5,
-                     source_label = ?6,
-                     captured_at = ?7
-                 WHERE platform = ?8",
+                     read_reviews_qr_url = ?6,
+                     source_label = ?7,
+                     captured_at = ?8
+                 WHERE platform = ?9",
                 params![
                     clean_name,
                     clean_sub,
                     (overall_rating * 100.0).round() / 100.0,
                     total_review_count.max(reviews.len() as i64),
                     clean_qr,
+                    clean_read_qr,
                     source_label,
                     captured_at,
                     platform.as_str()
@@ -561,8 +671,17 @@ impl Database {
                 .map_err(|e| format!("Failed to prepare review insert: {}", e))?;
 
             for r in reviews {
-                let word_count = r.original_text.split_whitespace().count();
+                let word_count = r
+                    .original_text
+                    .split_whitespace()
+                    .filter(|w| w.chars().any(|c| c.is_alphanumeric()))
+                    .count();
                 let char_count = r.original_text.chars().count();
+                let effective_lang = if is_short_review_text(&r.original_text) {
+                    "und"
+                } else {
+                    r.detected_lang.as_str()
+                };
                 let rating_clamped = r.rating.clamp(1.0, 5.0);
                 let rows = stmt
                     .execute(params![
@@ -577,7 +696,7 @@ impl Database {
                         r.owner_reply_at,
                         r.published_at,
                         r.raw_time_label,
-                        r.detected_lang,
+                        effective_lang,
                         word_count as i64,
                         char_count as i64,
                         captured_at,

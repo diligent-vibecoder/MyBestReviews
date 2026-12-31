@@ -14,6 +14,7 @@ pub struct ParsedStoreImport {
     pub overall_rating: f64,
     pub total_review_count: i64,
     pub review_qr_url: Option<String>,
+    pub read_reviews_qr_url: Option<String>,
     pub source_label: String,
     pub reviews: Vec<NewReviewInput>,
 }
@@ -161,6 +162,7 @@ pub fn parse_google_takeout_bytes(bytes: &[u8], file_name: &str) -> Result<Parse
     let mut detected_store_name: Option<String> = None;
     let mut detected_subtitle: Option<String> = None;
     let mut detected_qr_url: Option<String> = None;
+    let mut detected_read_qr_url: Option<String> = None;
 
     if is_zip {
         let reader = Cursor::new(bytes);
@@ -224,6 +226,15 @@ pub fn parse_google_takeout_bytes(bytes: &[u8], file_name: &str) -> Result<Parse
                         detected_qr_url = Some(uri.trim().to_string());
                     }
                 }
+                if let Some(uri) = json_val
+                    .get("metadata")
+                    .and_then(|m| m.get("mapsUri").or_else(|| m.get("newReviewUri")))
+                    .and_then(|v| v.as_str())
+                {
+                    if !uri.trim().is_empty() {
+                        detected_read_qr_url = Some(uri.trim().to_string());
+                    }
+                }
                 if let Some(cat) = json_val
                     .get("categories")
                     .and_then(|c| c.get("primaryCategory"))
@@ -275,6 +286,7 @@ pub fn parse_google_takeout_bytes(bytes: &[u8], file_name: &str) -> Result<Parse
         overall_rating: (avg_rating * 100.0).round() / 100.0,
         total_review_count: total_count,
         review_qr_url: detected_qr_url,
+        read_reviews_qr_url: detected_read_qr_url,
         source_label: format!("Google Takeout Official Export ({})", file_name),
         reviews: all_reviews,
     })
@@ -310,6 +322,7 @@ pub async fn sync_google_business_with_token(
 
     let mut store_name: Option<String> = None;
     let mut store_qr_url: Option<String> = None;
+    let mut store_read_qr_url: Option<String> = None;
 
     let location_path = if let Some(ov) = location_resource_override
         .map(|s| s.trim())
@@ -375,6 +388,11 @@ pub async fn sync_google_business_with_token(
         store_qr_url = first_loc
             .get("metadata")
             .and_then(|m| m.get("newReviewUri").or_else(|| m.get("mapsUri")))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        store_read_qr_url = first_loc
+            .get("metadata")
+            .and_then(|m| m.get("mapsUri").or_else(|| m.get("newReviewUri")))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
@@ -449,6 +467,7 @@ pub async fn sync_google_business_with_token(
         overall_rating: reported_avg.unwrap_or(computed_avg),
         total_review_count: reported_total.unwrap_or(count),
         review_qr_url: store_qr_url,
+        read_reviews_qr_url: store_read_qr_url,
         source_label: "Google Business Profile Official API".to_string(),
         reviews: all_reviews,
     })

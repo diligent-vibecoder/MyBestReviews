@@ -37,7 +37,132 @@ fn fonts() -> &'static LoadedFonts {
     })
 }
 
-/// Measures exact horizontal advance width in points (`pt`) using the bundled Inter TrueType font.
+fn is_cjk_or_fullwidth_char(ch: char) -> bool {
+    let u = ch as u32;
+    matches!(
+        u,
+        0x1100..=0x115F     // Hangul Jamo
+        | 0x2E80..=0x303F   // CJK Radicals, Kangxi, Symbols & Punctuation (。、「」)
+        | 0x3040..=0x33FF   // Hiragana, Katakana, Bopomofo, Hangul Compat, Enclosed CJK
+        | 0x3400..=0x4DBF   // CJK Unified Ideographs Extension A
+        | 0x4E00..=0x9FFF   // CJK Unified Ideographs
+        | 0xA960..=0xA97F   // Hangul Jamo Extended-A
+        | 0xAC00..=0xD7AF   // Hangul Syllables
+        | 0xF900..=0xFAFF   // CJK Compatibility Ideographs
+        | 0xFE10..=0xFE19   // Vertical forms
+        | 0xFE30..=0xFE6F   // CJK Compatibility Forms & Small Form Variants
+        | 0xFF01..=0xFF60   // Fullwidth ASCII variants (，！？（）：；)
+        | 0xFFE0..=0xFFE6   // Fullwidth symbol variants
+        | 0x1F300..=0x1FAFF // Emoji & Pictographs
+        | 0x20000..=0x323AF // CJK Unified Ideographs Extensions B..H
+    )
+}
+
+fn is_cjk_no_line_start(ch: char) -> bool {
+    matches!(
+        ch,
+        '。' | '，' | '、' | '！' | '？' | '；' | '：' | '）' | '」' | '』' | '】' | '》' | '〉' | '〕' | '・' | '…'
+    )
+}
+
+fn is_cjk_no_line_end(ch: char) -> bool {
+    matches!(ch, '（' | '「' | '『' | '【' | '《' | '〈' | '〔')
+}
+
+/// Tokenizes a single paragraph into `(unit, space_before)` segments.
+/// - Pure Latin/space-delimited words stay intact as space-separated word units.
+/// - CJK / fullwidth characters become individual breakable units (with closing punctuation
+///   like `。` and `，` attached to the preceding character and opening brackets attached to
+///   the following character) so unspaced Chinese/Japanese/Korean paragraphs wrap cleanly inside cards.
+fn tokenize_paragraph_for_wrap(paragraph: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+
+    for (ws_idx, ws_chunk) in paragraph.split_whitespace().enumerate() {
+        if !ws_chunk.chars().any(is_cjk_or_fullwidth_char) {
+            out.push((ws_chunk.to_string(), ws_idx > 0));
+            continue;
+        }
+
+        let mut first_in_chunk = true;
+        let mut latin_buf = String::new();
+        let mut pending_open_prefix = String::new();
+
+        let flush_latin = |buf: &mut String,
+                           open_prefix: &mut String,
+                           first: &mut bool,
+                           out_vec: &mut Vec<(String, bool)>| {
+            if !buf.is_empty() {
+                let mut unit = std::mem::take(open_prefix);
+                unit.push_str(buf);
+                buf.clear();
+                let need_space = *first && ws_idx > 0;
+                *first = false;
+                out_vec.push((unit, need_space));
+            }
+        };
+
+        for ch in ws_chunk.chars() {
+            if is_cjk_no_line_start(ch) {
+                if !latin_buf.is_empty() {
+                    latin_buf.push(ch);
+                    flush_latin(
+                        &mut latin_buf,
+                        &mut pending_open_prefix,
+                        &mut first_in_chunk,
+                        &mut out,
+                    );
+                } else if !pending_open_prefix.is_empty() {
+                    pending_open_prefix.push(ch);
+                } else if let Some(last) = out.last_mut() {
+                    last.0.push(ch);
+                } else {
+                    let need_space = first_in_chunk && ws_idx > 0;
+                    first_in_chunk = false;
+                    out.push((ch.to_string(), need_space));
+                }
+            } else if is_cjk_no_line_end(ch) {
+                flush_latin(
+                    &mut latin_buf,
+                    &mut pending_open_prefix,
+                    &mut first_in_chunk,
+                    &mut out,
+                );
+                pending_open_prefix.push(ch);
+            } else if is_cjk_or_fullwidth_char(ch) {
+                flush_latin(
+                    &mut latin_buf,
+                    &mut pending_open_prefix,
+                    &mut first_in_chunk,
+                    &mut out,
+                );
+                let mut unit = std::mem::take(&mut pending_open_prefix);
+                unit.push(ch);
+                let need_space = first_in_chunk && ws_idx > 0;
+                first_in_chunk = false;
+                out.push((unit, need_space));
+            } else {
+                latin_buf.push(ch);
+            }
+        }
+
+        flush_latin(
+            &mut latin_buf,
+            &mut pending_open_prefix,
+            &mut first_in_chunk,
+            &mut out,
+        );
+        if !pending_open_prefix.is_empty() {
+            let need_space = first_in_chunk && ws_idx > 0;
+            out.push((pending_open_prefix, need_space));
+        }
+    }
+
+    out
+}
+
+/// Measures exact horizontal advance width in points (`pt`) using the bundled Inter TrueType font
+/// for Latin/European glyphs and fullwidth (`1.02 em`) metrics for CJK / fullwidth glyphs that are
+/// rendered via system CJK fallback fonts.
 pub fn measure_text_width_pt(text: &str, weight: FontWeight, size_pt: f32) -> f32 {
     let f = match weight {
         FontWeight::Regular => &fonts().regular,
@@ -53,7 +178,23 @@ pub fn measure_text_width_pt(text: &str, weight: FontWeight, size_pt: f32) -> f3
     let mut width = 0.0f32;
     let mut prev_glyph = None;
     for ch in text.chars() {
+        if is_cjk_or_fullwidth_char(ch) {
+            // Fullwidth CJK ideographs & fullwidth CJK punctuation occupy a 1em square in CJK fonts
+            width += size_pt * 1.02;
+            prev_glyph = None;
+            continue;
+        }
         let gid = scaled.glyph_id(ch);
+        if gid.0 == 0 {
+            // Non-Inter scripts (e.g. Arabic, Hebrew, Thai, Devanagari) rendered by fallback fonts
+            width += if ch.is_whitespace() {
+                size_pt * 0.28
+            } else {
+                size_pt * 0.68
+            };
+            prev_glyph = None;
+            continue;
+        }
         if let Some(prev) = prev_glyph {
             width += scaled.kern(prev, gid);
         }
@@ -65,6 +206,7 @@ pub fn measure_text_width_pt(text: &str, weight: FontWeight, size_pt: f32) -> f3
 }
 
 /// Wraps text deterministically into lines that fit `max_width_pt` WITHOUT ever dropping or truncating a word.
+/// Supports both space-delimited languages and unspaced CJK text (Chinese, Japanese, Korean).
 pub fn wrap_text_lines(
     text: &str,
     max_width_pt: f32,
@@ -84,11 +226,13 @@ pub fn wrap_text_lines(
         }
 
         let mut current = String::new();
-        for word in trimmed_p.split_whitespace() {
+        for (unit, space_before) in tokenize_paragraph_for_wrap(trimmed_p) {
             let candidate = if current.is_empty() {
-                word.to_string()
+                unit.clone()
+            } else if space_before {
+                format!("{} {}", current, unit)
             } else {
-                format!("{} {}", current, word)
+                format!("{}{}", current, unit)
             };
 
             if measure_text_width_pt(&candidate, weight, size_pt) <= safe_max {
@@ -98,9 +242,9 @@ pub fn wrap_text_lines(
                     lines.push(current);
                 }
                 // If an individual unbroken token (e.g. a very long URL) exceeds `safe_max`, break it by character
-                if measure_text_width_pt(word, weight, size_pt) > safe_max {
+                if measure_text_width_pt(&unit, weight, size_pt) > safe_max {
                     let mut chunk = String::new();
-                    for ch in word.chars() {
+                    for ch in unit.chars() {
                         let next_c = format!("{}{}", chunk, ch);
                         if !chunk.is_empty()
                             && measure_text_width_pt(&next_c, weight, size_pt) > safe_max
@@ -113,7 +257,7 @@ pub fn wrap_text_lines(
                     }
                     current = chunk;
                 } else {
-                    current = word.to_string();
+                    current = unit;
                 }
             }
         }
@@ -227,7 +371,7 @@ fn render_language_flag_svg(
     clip_id: &str,
 ) {
     let code = lang_code.trim().to_lowercase();
-    if code.is_empty() || code == "und" {
+    if code.is_empty() {
         return;
     }
 
@@ -311,7 +455,7 @@ fn render_language_flag_svg(
         }
         "ar" => {
             svg.push_str(
-                r##"<rect width="18" height="12" fill="#006C35"/><rect x="3.5" y="8.2" width="11" height="1.2" rx="0.6" fill="#FFFFFF"/><text x="9" y="6.8" text-anchor="middle" font-family="Inter" font-weight="700" font-size="4.8" fill="#FFFFFF">AR</text>"##,
+                r##"<rect width="18" height="12" fill="#006C35"/><rect x="3.5" y="8.2" width="11" height="1.2" rx="0.6" fill="#FFFFFF"/><text x="9" y="6.8" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="4.8" fill="#FFFFFF">AR</text>"##,
             );
         }
         "sv" => {
@@ -364,6 +508,39 @@ fn render_language_flag_svg(
                 r##"<rect width="18" height="12" fill="#FFFFFF"/><rect x="0" y="1.4" width="18" height="1.7" fill="#0038B8"/><rect x="0" y="8.9" width="18" height="1.7" fill="#0038B8"/><polygon points="9,3.8 11,7.2 7,7.2" fill="none" stroke="#0038B8" stroke-width="0.8"/><polygon points="9,8.2 11,4.8 7,4.8" fill="none" stroke="#0038B8" stroke-width="0.8"/>"##,
             );
         }
+        "bg" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="4" fill="#FFFFFF"/><rect x="0" y="4" width="18" height="4" fill="#00966E"/><rect x="0" y="8" width="18" height="4" fill="#D62612"/>"##,
+            );
+        }
+        "lt" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="4" fill="#FDB913"/><rect x="0" y="4" width="18" height="4" fill="#006A44"/><rect x="0" y="8" width="18" height="4" fill="#C1272D"/>"##,
+            );
+        }
+        "lv" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#9E3039"/><rect x="0" y="4.8" width="18" height="2.4" fill="#FFFFFF"/>"##,
+            );
+        }
+        "et" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="4" fill="#0072CE"/><rect x="0" y="4" width="18" height="4" fill="#111827"/><rect x="0" y="8" width="18" height="4" fill="#FFFFFF"/>"##,
+            );
+        }
+        "id" => {
+            svg.push_str(
+                r##"<rect x="0" y="0" width="18" height="6" fill="#CE1126"/><rect x="0" y="6" width="18" height="6" fill="#FFFFFF"/>"##,
+            );
+        }
+        "th" => {
+            svg.push_str(
+                r##"<rect width="18" height="12" fill="#A51931"/><rect x="0" y="2" width="18" height="8" fill="#F4F5F8"/><rect x="0" y="4" width="18" height="4" fill="#2D2A4A"/>"##,
+            );
+        }
+        "und" => {
+            svg.push_str(r##"<rect width="18" height="12" fill="#B8C2CC"/>"##);
+        }
         other => {
             let short = other
                 .chars()
@@ -372,7 +549,7 @@ fn render_language_flag_svg(
                 .to_uppercase();
             let _ = write!(
                 svg,
-                r##"<rect width="18" height="12" fill="#F1F5F9"/><text x="9" y="8.2" text-anchor="middle" font-family="Inter" font-weight="700" font-size="6.3" fill="#475569">{}</text>"##,
+                r##"<rect width="18" height="12" fill="#F1F5F9"/><text x="9" y="8.2" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="6.3" fill="#475569">{}</text>"##,
                 xml_escape(&short)
             );
         }
@@ -537,6 +714,19 @@ fn render_vector_qr_svg(svg: &mut String, url: &str, x: f32, y: f32, box_size: f
     );
 }
 
+fn measure_platform_pill_dims(platform: Platform, font_pt: f32) -> (f32, f32) {
+    let label = match platform {
+        Platform::GoogleMaps => "Google Maps",
+        Platform::Tripadvisor => "Tripadvisor",
+    };
+    let text_w = measure_text_width_pt(label, FontWeight::Bold, font_pt);
+    let dot_r = font_pt * 0.34;
+    let pad_x = font_pt * 0.7;
+    let pill_h = font_pt * 1.78;
+    let pill_w = pad_x * 2.0 + dot_r * 2.4 + text_w;
+    (pill_w, pill_h)
+}
+
 fn render_platform_pill_svg(
     svg: &mut String,
     theme: &BrandTheme,
@@ -548,11 +738,9 @@ fn render_platform_pill_svg(
         Platform::GoogleMaps => "Google Maps",
         Platform::Tripadvisor => "Tripadvisor",
     };
-    let text_w = measure_text_width_pt(label, FontWeight::Bold, font_pt);
     let dot_r = font_pt * 0.34;
     let pad_x = font_pt * 0.7;
-    let pill_h = font_pt * 1.78;
-    let pill_w = pad_x * 2.0 + dot_r * 2.4 + text_w;
+    let (pill_w, pill_h) = measure_platform_pill_dims(theme.platform, font_pt);
 
     let _ = write!(
         svg,
@@ -574,7 +762,7 @@ fn render_platform_pill_svg(
     );
     let _ = write!(
         svg,
-        r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+        r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
         x + pad_x + dot_r * 2.5,
         y + pill_h * 0.5 + font_pt * 0.35,
         font_pt,
@@ -736,7 +924,7 @@ fn draw_review_card_svg(
         for line in &card.author_lines {
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
                 x + pad_x,
                 cy + author_font * 0.84,
                 author_font,
@@ -747,7 +935,7 @@ fn draw_review_card_svg(
         }
         let _ = write!(
             svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
             x + pad_x,
             cy + date_font * 0.84,
             date_font,
@@ -759,7 +947,7 @@ fn draw_review_card_svg(
         for line in &card.author_lines {
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
                 x + pad_x,
                 cy + author_font * 0.84,
                 author_font,
@@ -771,7 +959,7 @@ fn draw_review_card_svg(
     } else {
         let _ = write!(
             svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
             x + pad_x,
             cy + author_font * 0.84,
             author_font,
@@ -781,7 +969,7 @@ fn draw_review_card_svg(
         if !card.date_label.trim().is_empty() {
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" text-anchor="end" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="end" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
                 x + w - pad_x,
                 cy + author_font * 0.84,
                 date_font,
@@ -803,7 +991,7 @@ fn draw_review_card_svg(
         card.review.rating,
         &format!("rc{}", card_idx),
     );
-    if show_language_flags && card.review.detected_lang != "und" {
+    if show_language_flags && !card.review.detected_lang.trim().is_empty() {
         let flag_w = (font_pt * 1.12).clamp(10.0, 15.0);
         let flag_h = flag_w * (12.0 / 18.0);
         let flag_x = x + w - pad_x - flag_w;
@@ -825,7 +1013,7 @@ fn draw_review_card_svg(
         if !line.is_empty() {
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
                 x + pad_x,
                 cy + font_pt * 0.85,
                 font_pt,
@@ -841,7 +1029,7 @@ fn draw_review_card_svg(
         let note_font = (font_pt * 0.80).max(7.0);
         let _ = write!(
             svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="600" font-size="{:.2}" fill="{}">[{}]</text>"#,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="600" font-size="{:.2}" fill="{}">[{}]</text>"#,
             x + pad_x,
             cy + note_font * 0.95,
             note_font,
@@ -877,7 +1065,7 @@ fn draw_review_card_svg(
         let mut ry = cy + 6.0;
         let _ = write!(
             svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
             x + pad_x + 9.0,
             ry + rep_font * 0.85,
             rep_font * 0.94,
@@ -888,7 +1076,7 @@ fn draw_review_card_svg(
         for rline in &card.reply_lines {
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
                 x + pad_x + 9.0,
                 ry + rep_font * 0.85,
                 rep_font,
@@ -918,15 +1106,279 @@ struct GridAttempt<'a> {
     embedded_store_card_h: f32,
 }
 
+struct QrSlotSpec<'a> {
+    kind: &'static str, // "qr_url" | "read_qr_url"
+    label: &'a str,
+    url: &'a str,
+}
+
+fn active_qr_slots<'a>(
+    profile: &'a StoreProfile,
+    locale: &str,
+    show_leave_qr: bool,
+    show_read_qr: bool,
+) -> Vec<QrSlotSpec<'a>> {
+    let strings = get_poster_strings(locale);
+    let mut out = Vec::with_capacity(2);
+    if show_leave_qr {
+        out.push(QrSlotSpec {
+            kind: "qr_url",
+            label: strings.scan_title,
+            url: &profile.review_qr_url,
+        });
+    }
+    if show_read_qr {
+        let read_url = if profile.read_reviews_qr_url.trim().is_empty() {
+            profile.review_qr_url.as_str()
+        } else {
+            profile.read_reviews_qr_url.as_str()
+        };
+        out.push(QrSlotSpec {
+            kind: "read_qr_url",
+            label: strings.read_reviews_title,
+            url: read_url,
+        });
+    }
+    out
+}
+
+fn fit_qr_label_lines(label: &str, max_w: f32, base_pt: f32, min_pt: f32) -> (f32, Vec<String>) {
+    let safe_w = max_w.max(40.0);
+    let w = measure_text_width_pt(label, FontWeight::Bold, base_pt);
+    if w <= safe_w {
+        return (base_pt, vec![label.to_string()]);
+    }
+    let scaled_pt = base_pt * (safe_w / w);
+    if scaled_pt >= min_pt {
+        return (scaled_pt, vec![label.to_string()]);
+    }
+    let wrap_pt = min_pt.max(base_pt * 0.86);
+    let lines: Vec<String> = wrap_text_lines(label, safe_w, FontWeight::Bold, wrap_pt)
+        .into_iter()
+        .take(2)
+        .collect();
+    (wrap_pt, lines)
+}
+
+struct StoreInfoBlockMetrics {
+    avail_w: f32,
+    pill_pt: f32,
+    pill_w: f32,
+    pill_h: f32,
+    sup_gap: f32,
+    sup_pt: f32,
+    sup_line_h: f32,
+    sup_lines: Vec<String>,
+    sup_beside_pill: bool,
+    eyebrow_h: f32,
+    eyebrow_title_gap: f32,
+    title_pt: f32,
+    title_line_h: f32,
+    title_lines: Vec<String>,
+    title_sub_gap: f32,
+    sub_pt: f32,
+    sub_line_h: f32,
+    sub_lines: Vec<String>,
+    total_h: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn measure_store_info_block(
+    profile: &StoreProfile,
+    platform: Platform,
+    avail_w: f32,
+    pill_pt: f32,
+    sup_pt: f32,
+    base_title_pt: f32,
+    sub_pt: f32,
+    max_title_lines: usize,
+) -> StoreInfoBlockMetrics {
+    let safe_w = avail_w.max(90.0);
+    let (pill_w, pill_h) = measure_platform_pill_dims(platform, pill_pt);
+    let sup_gap = 8.0f32;
+    let sup_line_h = sup_pt * 1.24;
+    let sup_trimmed = profile.store_subtitle.trim();
+
+    let right_avail = safe_w - pill_w - sup_gap;
+    let (sup_beside_pill, sup_lines, eyebrow_h) = if sup_trimmed.is_empty() {
+        (true, Vec::new(), pill_h)
+    } else if right_avail >= 68.0 {
+        let lines: Vec<String> = wrap_text_lines(sup_trimmed, right_avail, FontWeight::Regular, sup_pt)
+            .into_iter()
+            .take(3)
+            .collect();
+        let text_h = (lines.len() as f32) * sup_line_h;
+        (true, lines, pill_h.max(text_h))
+    } else {
+        // Ultra-narrow column fallback: stack underneath platform pill if > right_avail
+        let lines: Vec<String> = wrap_text_lines(sup_trimmed, safe_w, FontWeight::Regular, sup_pt)
+            .into_iter()
+            .take(3)
+            .collect();
+        let h = pill_h + 3.0 + (lines.len() as f32) * sup_line_h;
+        (false, lines, h)
+    };
+
+    let sub_trimmed = profile.store_subscript.trim();
+    let has_subscript = !sub_trimmed.is_empty();
+
+    // Smart space reuse: when subscript is empty and title fits comfortably on 1 line, give title a subtle boost
+    let boosted_pt = base_title_pt * 1.06;
+    let title_pt = if !has_subscript
+        && wrap_text_lines(&profile.store_name, safe_w, FontWeight::Bold, boosted_pt).len() == 1
+    {
+        boosted_pt
+    } else {
+        base_title_pt
+    };
+
+    let title_lines: Vec<String> = wrap_text_lines(&profile.store_name, safe_w, FontWeight::Bold, title_pt)
+        .into_iter()
+        .take(max_title_lines.max(1))
+        .collect();
+    let title_line_h = title_pt * 1.16;
+    let title_h = (title_lines.len() as f32) * title_line_h;
+    let eyebrow_title_gap = (title_pt * 0.26).clamp(3.5, 7.0);
+
+    let sub_line_h = sub_pt * 1.26;
+    let (title_sub_gap, sub_lines, sub_h) = if has_subscript {
+        let gap = (sub_pt * 0.32).clamp(2.5, 5.0);
+        let lines: Vec<String> = wrap_text_lines(sub_trimmed, safe_w, FontWeight::Regular, sub_pt)
+            .into_iter()
+            .take(4)
+            .collect();
+        let h = gap + (lines.len() as f32) * sub_line_h;
+        (gap, lines, h)
+    } else {
+        (0.0, Vec::new(), 0.0)
+    };
+
+    let total_h = eyebrow_h + eyebrow_title_gap + title_h + sub_h;
+
+    StoreInfoBlockMetrics {
+        avail_w: safe_w,
+        pill_pt,
+        pill_w,
+        pill_h,
+        sup_gap,
+        sup_pt,
+        sup_line_h,
+        sup_lines,
+        sup_beside_pill,
+        eyebrow_h,
+        eyebrow_title_gap,
+        title_pt,
+        title_line_h,
+        title_lines,
+        title_sub_gap,
+        sub_pt,
+        sub_line_h,
+        sub_lines,
+        total_h,
+    }
+}
+
+fn draw_store_info_block_svg(
+    svg: &mut String,
+    theme: &BrandTheme,
+    m: &StoreInfoBlockMetrics,
+    x: f32,
+    y: f32,
+) -> PosterEditHotspot {
+    // Row 1: Platform Pill + Superscript (always right of the platform logo pill!)
+    let _ = render_platform_pill_svg(svg, theme, x, y, m.pill_pt);
+    if !m.sup_lines.is_empty() {
+        if m.sup_beside_pill {
+            let sx = x + m.pill_w + m.sup_gap;
+            if m.sup_lines.len() == 1 {
+                let sy = y + m.pill_h * 0.5 + m.sup_pt * 0.34;
+                let _ = write!(
+                    svg,
+                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="500" font-size="{:.2}" fill="{}">{}</text>"#,
+                    sx,
+                    sy,
+                    m.sup_pt,
+                    theme.ink_muted,
+                    xml_escape(&m.sup_lines[0])
+                );
+            } else {
+                let text_total_h = (m.sup_lines.len() as f32) * m.sup_line_h;
+                let mut sy = y + ((m.eyebrow_h - text_total_h) * 0.5).max(0.0);
+                for line in &m.sup_lines {
+                    let _ = write!(
+                        svg,
+                        r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="500" font-size="{:.2}" fill="{}">{}</text>"#,
+                        sx,
+                        sy + m.sup_pt * 0.86,
+                        m.sup_pt,
+                        theme.ink_muted,
+                        xml_escape(line)
+                    );
+                    sy += m.sup_line_h;
+                }
+            }
+        } else {
+            let mut sy = y + m.pill_h + 3.0;
+            for line in &m.sup_lines {
+                let _ = write!(
+                    svg,
+                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="500" font-size="{:.2}" fill="{}">{}</text>"#,
+                    x,
+                    sy + m.sup_pt * 0.86,
+                    m.sup_pt,
+                    theme.ink_muted,
+                    xml_escape(line)
+                );
+                sy += m.sup_line_h;
+            }
+        }
+    }
+
+    // Row 2: Store Title
+    let mut cy = y + m.eyebrow_h + m.eyebrow_title_gap;
+    for tl in &m.title_lines {
+        let _ = write!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+            x,
+            cy + m.title_pt * 0.84,
+            m.title_pt,
+            theme.ink,
+            xml_escape(tl)
+        );
+        cy += m.title_line_h;
+    }
+
+    // Row 3: Optional Subscript (reclaims space completely when empty; wraps cleanly if multi-line)
+    if !m.sub_lines.is_empty() {
+        cy += m.title_sub_gap;
+        for sl in &m.sub_lines {
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
+                x,
+                cy + m.sub_pt * 0.85,
+                m.sub_pt,
+                theme.ink_muted,
+                xml_escape(sl)
+            );
+            cy += m.sub_line_h;
+        }
+    }
+
+    PosterEditHotspot {
+        kind: "store_info".to_string(),
+        x_pt: x - 4.0,
+        y_pt: y - 3.0,
+        width_pt: m.avail_w + 8.0,
+        height_pt: m.total_h + 6.0,
+    }
+}
+
 struct CompactSidebarMetrics {
     pad: f32,
     inner_w: f32,
-    pill_pt: f32,
-    pill_h: f32,
-    title_pt: f32,
-    title_lines: Vec<String>,
-    sub_pt: f32,
-    sub_lines: Vec<String>,
+    info_block: StoreInfoBlockMetrics,
     big_num_pt: f32,
     icon_sz: f32,
     based_pt: f32,
@@ -934,8 +1386,13 @@ struct CompactSidebarMetrics {
     inline_stars: bool,
     num_w: f32,
     score_box_h: f32,
-    show_qr: bool,
-    scan_pt: f32,
+    show_leave_qr: bool,
+    show_read_qr: bool,
+    qr_side_by_side: bool,
+    qr_pair_gap: f32,
+    qr_label_pt: f32,
+    qr_label_lines: Vec<Vec<String>>,
+    qr_label_h: f32,
     qr_sz: f32,
     total_h: f32,
 }
@@ -946,26 +1403,19 @@ fn measure_compact_sidebar_card(
     locale: &str,
     card_w: f32,
     h_scale: f32,
-    show_qr: bool,
+    show_leave_qr: bool,
+    show_read_qr: bool,
 ) -> CompactSidebarMetrics {
     let pad = 13.0f32;
     let inner_w = (card_w - 2.0 * pad).max(90.0);
 
-    let pill_pt = (8.2 * h_scale).clamp(7.4, 9.6);
-    let pill_h = pill_pt * 1.78;
-
+    let pill_pt = (8.0 * h_scale).clamp(7.2, 9.4);
+    let sup_pt = (8.2 * h_scale).clamp(7.4, 9.6);
     let title_pt = (13.8 * h_scale).clamp(11.5, 18.0);
-    let title_lines = wrap_text_lines(&profile.store_name, inner_w, FontWeight::Bold, title_pt);
-
     let sub_pt = (8.4 * h_scale).clamp(7.5, 10.0);
-    let sub_lines: Vec<String> = if !profile.store_subtitle.trim().is_empty() {
-        wrap_text_lines(&profile.store_subtitle, inner_w, FontWeight::Regular, sub_pt)
-            .into_iter()
-            .take(3)
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let info_block = measure_store_info_block(
+        profile, platform, inner_w, pill_pt, sup_pt, title_pt, sub_pt, 3,
+    );
 
     let big_num_pt = (21.5 * h_scale).clamp(17.5, 28.0);
     let icon_sz = (11.0 * h_scale).clamp(9.2, 14.0);
@@ -986,36 +1436,67 @@ fn measure_compact_sidebar_card(
     };
     let score_box_h = 8.0 + top_row_h + 5.0 + (based_lines.len() as f32) * (based_pt * 1.28) + 8.0;
 
-    let mut total_h = 24.0 + pill_h + 8.0 + (title_lines.len() as f32) * (title_pt * 1.20);
-    if !sub_lines.is_empty() {
-        total_h += 2.5 + (sub_lines.len() as f32) * (sub_pt * 1.28);
-    }
-    total_h += 9.0 + score_box_h;
+    let mut total_h = 24.0 + info_block.total_h + 9.0 + score_box_h;
 
-    let (scan_pt, qr_sz) = if show_qr {
-        let strings = get_poster_strings(locale);
-        let mut s_pt = (9.2 * h_scale).clamp(8.0, 11.0);
-        let s_w = measure_text_width_pt(strings.scan_title, FontWeight::Bold, s_pt);
-        if s_w > inner_w {
-            s_pt = (s_pt * (inner_w / s_w)).max(7.2);
-        }
+    let slots = active_qr_slots(profile, locale, show_leave_qr, show_read_qr);
+    let mut qr_side_by_side = false;
+    let qr_pair_gap = 8.0f32;
+    let mut qr_label_pt = 0.0f32;
+    let mut qr_label_lines: Vec<Vec<String>> = Vec::new();
+    let mut qr_label_h = 0.0f32;
+    let mut qr_sz = 0.0f32;
+
+    if slots.len() == 1 {
+        let base_pt = (9.2 * h_scale).clamp(8.0, 11.0);
+        let (pt, lines) = fit_qr_label_lines(slots[0].label, inner_w, base_pt, 7.2);
+        let lh = (lines.len() as f32) * (pt * 1.16);
         let q_sz = (inner_w * 0.62).clamp(64.0, 112.0);
-        total_h += 12.0 + s_pt + 5.5 + q_sz + 13.0;
-        (s_pt, q_sz)
+        qr_label_pt = pt;
+        qr_label_lines.push(lines);
+        qr_label_h = lh;
+        qr_sz = q_sz;
+        total_h += 12.0 + lh + 5.0 + q_sz + 13.0;
+    } else if slots.len() == 2 {
+        if inner_w >= 142.0 {
+            qr_side_by_side = true;
+            let slot_w = (inner_w - qr_pair_gap) * 0.5;
+            let base_pt = (8.1 * h_scale).clamp(7.0, 9.5);
+            let (pt0, lines0) = fit_qr_label_lines(slots[0].label, slot_w, base_pt, 6.5);
+            let (pt1, lines1) = fit_qr_label_lines(slots[1].label, slot_w, base_pt, 6.5);
+            let used_pt = pt0.min(pt1);
+            let max_lines = lines0.len().max(lines1.len());
+            let lh = (max_lines as f32) * (used_pt * 1.16);
+            let q_sz = (slot_w * 0.90).clamp(54.0, 96.0);
+            qr_label_pt = used_pt;
+            qr_label_lines.push(lines0);
+            qr_label_lines.push(lines1);
+            qr_label_h = lh;
+            qr_sz = q_sz;
+            total_h += 12.0 + lh + 4.5 + q_sz + 13.0;
+        } else {
+            qr_side_by_side = false;
+            let base_pt = (8.5 * h_scale).clamp(7.2, 10.0);
+            let (pt0, lines0) = fit_qr_label_lines(slots[0].label, inner_w, base_pt, 6.8);
+            let (pt1, lines1) = fit_qr_label_lines(slots[1].label, inner_w, base_pt, 6.8);
+            let used_pt = pt0.min(pt1);
+            let q_sz = (inner_w * 0.58).clamp(56.0, 86.0);
+            let lh0 = (lines0.len() as f32) * (used_pt * 1.16);
+            let lh1 = (lines1.len() as f32) * (used_pt * 1.16);
+            qr_label_pt = used_pt;
+            qr_label_lines.push(lines0);
+            qr_label_lines.push(lines1);
+            qr_label_h = lh0.max(lh1);
+            qr_sz = q_sz;
+            total_h += 12.0 + lh0 + 4.5 + q_sz + 10.0 + lh1 + 4.5 + q_sz + 13.0;
+        }
     } else {
         total_h += 12.0;
-        (0.0, 0.0)
-    };
+    }
 
     CompactSidebarMetrics {
         pad,
         inner_w,
-        pill_pt,
-        pill_h,
-        title_pt,
-        title_lines,
-        sub_pt,
-        sub_lines,
+        info_block,
         big_num_pt,
         icon_sz,
         based_pt,
@@ -1023,8 +1504,13 @@ fn measure_compact_sidebar_card(
         inline_stars,
         num_w,
         score_box_h,
-        show_qr,
-        scan_pt,
+        show_leave_qr,
+        show_read_qr,
+        qr_side_by_side,
+        qr_pair_gap,
+        qr_label_pt,
+        qr_label_lines,
+        qr_label_h,
         qr_sz,
         total_h,
     }
@@ -1041,9 +1527,18 @@ fn draw_compact_sidebar_card_svg(
     y: f32,
     card_w: f32,
     h_scale: f32,
-    show_qr: bool,
+    show_leave_qr: bool,
+    show_read_qr: bool,
 ) -> (f32, Vec<PosterEditHotspot>) {
-    let m = measure_compact_sidebar_card(profile, platform, locale, card_w, h_scale, show_qr);
+    let m = measure_compact_sidebar_card(
+        profile,
+        platform,
+        locale,
+        card_w,
+        h_scale,
+        show_leave_qr,
+        show_read_qr,
+    );
     let mut hotspots = Vec::new();
 
     // Subtle shadow + crisp branded store card
@@ -1071,47 +1566,14 @@ fn draw_compact_sidebar_card_svg(
     );
 
     let mut cy = y + 24.0;
-    let _ = render_platform_pill_svg(svg, theme, x + m.pad, cy, m.pill_pt);
-    cy += m.pill_h + 8.0;
-
-    let title_y_start = cy;
-    for tl in &m.title_lines {
-        let _ = write!(
-            svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-            x + m.pad,
-            cy + m.title_pt * 0.84,
-            m.title_pt,
-            theme.ink,
-            xml_escape(tl)
-        );
-        cy += m.title_pt * 1.20;
-    }
-
-    if !m.sub_lines.is_empty() {
-        cy += 2.5;
-        for sl in &m.sub_lines {
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
-                x + m.pad,
-                cy + m.sub_pt * 0.84,
-                m.sub_pt,
-                theme.ink_muted,
-                xml_escape(sl)
-            );
-            cy += m.sub_pt * 1.28;
-        }
-    }
-    hotspots.push(PosterEditHotspot {
-        kind: "store_info".to_string(),
-        x_pt: x + m.pad - 3.0,
-        y_pt: title_y_start - 3.0,
-        width_pt: m.inner_w + 6.0,
-        height_pt: (cy - title_y_start).max(m.title_pt) + 6.0,
-    });
-
-    cy += 9.0;
+    hotspots.push(draw_store_info_block_svg(
+        svg,
+        theme,
+        &m.info_block,
+        x + m.pad,
+        cy,
+    ));
+    cy += m.info_block.total_h + 9.0;
     let box_x = x + m.pad;
     let _ = write!(
         svg,
@@ -1122,7 +1584,7 @@ fn draw_compact_sidebar_card_svg(
     let mut by = cy + 8.0;
     let _ = write!(
         svg,
-        r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
+        r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
         box_x + 9.0,
         by + m.big_num_pt * 0.82,
         m.big_num_pt,
@@ -1159,7 +1621,7 @@ fn draw_compact_sidebar_card_svg(
     for bl in &m.based_lines {
         let _ = write!(
             svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="600" font-size="{:.2}" fill="{}">{}</text>"#,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="600" font-size="{:.2}" fill="{}">{}</text>"#,
             box_x + 9.0,
             by + m.based_pt * 0.85,
             m.based_pt,
@@ -1169,35 +1631,112 @@ fn draw_compact_sidebar_card_svg(
         by += m.based_pt * 1.28;
     }
 
-    if m.show_qr {
-        let strings = get_poster_strings(locale);
+    let slots = active_qr_slots(profile, locale, m.show_leave_qr, m.show_read_qr);
+    if slots.len() == 1 {
+        let slot = &slots[0];
         let qr_section_y = cy + m.score_box_h + 12.0;
-        let _ = write!(
-            svg,
-            r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-            x + card_w * 0.5,
-            qr_section_y + m.scan_pt * 0.85,
-            m.scan_pt,
-            theme.ink,
-            xml_escape(strings.scan_title)
-        );
+        let line_h = m.qr_label_pt * 1.16;
+        let lines = &m.qr_label_lines[0];
+        let mut ly = qr_section_y;
+        for line in lines {
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                x + card_w * 0.5,
+                ly + m.qr_label_pt * 0.85,
+                m.qr_label_pt,
+                theme.ink,
+                xml_escape(line)
+            );
+            ly += line_h;
+        }
         let qr_x = x + (card_w - m.qr_sz) * 0.5;
-        let qr_y = qr_section_y + m.scan_pt + 5.5;
-        render_vector_qr_svg(
-            svg,
-            &profile.review_qr_url,
-            qr_x,
-            qr_y,
-            m.qr_sz,
-            theme.ink,
-        );
+        let qr_y = qr_section_y + m.qr_label_h + 5.0;
+        render_vector_qr_svg(svg, slot.url, qr_x, qr_y, m.qr_sz, theme.ink);
         hotspots.push(PosterEditHotspot {
-            kind: "qr_url".to_string(),
+            kind: slot.kind.to_string(),
             x_pt: x + m.pad - 3.0,
             y_pt: qr_section_y - 3.0,
             width_pt: m.inner_w + 6.0,
-            height_pt: (m.scan_pt + 5.5 + m.qr_sz) + 6.0,
+            height_pt: (m.qr_label_h + 5.0 + m.qr_sz) + 6.0,
         });
+    } else if slots.len() == 2 {
+        let qr_section_y = cy + m.score_box_h + 12.0;
+        let line_h = m.qr_label_pt * 1.16;
+        if m.qr_side_by_side {
+            let slot_w = (m.inner_w - m.qr_pair_gap) * 0.5;
+            let qr_y = qr_section_y + m.qr_label_h + 4.5;
+            // Subtle vertical divider between the two QR codes
+            let div_x = x + m.pad + slot_w + m.qr_pair_gap * 0.5;
+            let _ = write!(
+                svg,
+                r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="{}" stroke-width="0.8"/>"#,
+                div_x,
+                qr_section_y + 2.0,
+                div_x,
+                qr_y + m.qr_sz - 2.0,
+                theme.header_border
+            );
+            for (idx, slot) in slots.iter().enumerate() {
+                let slot_x = x + m.pad + (idx as f32) * (slot_w + m.qr_pair_gap);
+                let slot_cx = slot_x + slot_w * 0.5;
+                let lines = &m.qr_label_lines[idx];
+                let this_h = (lines.len() as f32) * line_h;
+                // Bottom-align labels directly above the aligned QR squares
+                let mut ly = qr_section_y + (m.qr_label_h - this_h);
+                for line in lines {
+                    let _ = write!(
+                        svg,
+                        r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                        slot_cx,
+                        ly + m.qr_label_pt * 0.85,
+                        m.qr_label_pt,
+                        theme.ink,
+                        xml_escape(line)
+                    );
+                    ly += line_h;
+                }
+                let qr_x = slot_cx - m.qr_sz * 0.5;
+                render_vector_qr_svg(svg, slot.url, qr_x, qr_y, m.qr_sz, theme.ink);
+                hotspots.push(PosterEditHotspot {
+                    kind: slot.kind.to_string(),
+                    x_pt: slot_x - 2.0,
+                    y_pt: qr_section_y - 3.0,
+                    width_pt: slot_w + 4.0,
+                    height_pt: (m.qr_label_h + 4.5 + m.qr_sz) + 6.0,
+                });
+            }
+        } else {
+            let mut qy_cursor = qr_section_y;
+            for (idx, slot) in slots.iter().enumerate() {
+                let lines = &m.qr_label_lines[idx];
+                let block_top = qy_cursor;
+                let lh = (lines.len() as f32) * line_h;
+                for line in lines {
+                    let _ = write!(
+                        svg,
+                        r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                        x + card_w * 0.5,
+                        qy_cursor + m.qr_label_pt * 0.85,
+                        m.qr_label_pt,
+                        theme.ink,
+                        xml_escape(line)
+                    );
+                    qy_cursor += line_h;
+                }
+                let qr_x = x + (card_w - m.qr_sz) * 0.5;
+                let qr_y = block_top + lh + 4.5;
+                render_vector_qr_svg(svg, slot.url, qr_x, qr_y, m.qr_sz, theme.ink);
+                hotspots.push(PosterEditHotspot {
+                    kind: slot.kind.to_string(),
+                    x_pt: x + m.pad - 3.0,
+                    y_pt: block_top - 3.0,
+                    width_pt: m.inner_w + 6.0,
+                    height_pt: (lh + 4.5 + m.qr_sz) + 6.0,
+                });
+                qy_cursor = qr_y + m.qr_sz + 10.0;
+            }
+        }
     }
 
     (m.total_h, hotspots)
@@ -1312,7 +1851,7 @@ fn solve_best_grid<'a>(
     area_width_pt: f32,
     avail_height_pt: f32,
     is_landscape: bool,
-    embed_store_card: Option<(&StoreProfile, Platform, f32, bool)>,
+    embed_store_card: Option<(&StoreProfile, Platform, f32, bool, bool)>,
     spotlight_first: bool,
     layout: &SelectionLayout,
     locale: &str,
@@ -1347,10 +1886,19 @@ fn solve_best_grid<'a>(
     let candidate_cols: Vec<usize> = (min_cols..=max_cols.max(min_cols)).collect();
 
     let embedded_h_for = |cols: usize, gap: f32| -> f32 {
-        if let Some((profile, platform, h_scale, show_qr)) = embed_store_card {
+        if let Some((profile, platform, h_scale, show_leave_qr, show_read_qr)) = embed_store_card {
             let eff_cols = cols.min(n + 1).max(1);
             let col_w = (area_width_pt - ((eff_cols - 1) as f32) * gap) / (eff_cols as f32);
-            measure_compact_sidebar_card(profile, platform, locale, col_w, h_scale, show_qr).total_h
+            measure_compact_sidebar_card(
+                profile,
+                platform,
+                locale,
+                col_w,
+                h_scale,
+                show_leave_qr,
+                show_read_qr,
+            )
+            .total_h
         } else {
             0.0
         }
@@ -1536,7 +2084,7 @@ fn render_demo_watermark_overlay(svg: &mut String, page_w: f32, page_h: f32) {
             let cy = (row as f32) * step_y;
             let _ = write!(
                 svg,
-                r##"<text x="{:.1}" y="{:.1}" transform="rotate(-24 {:.1} {:.1})" font-family="Inter" font-weight="700" font-size="22" fill="#B91C1C" letter-spacing="2">DEMO MODE · SAMPLE REVIEWS</text>"##,
+                r##"<text x="{:.1}" y="{:.1}" transform="rotate(-24 {:.1} {:.1})" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="22" fill="#B91C1C" letter-spacing="2">DEMO MODE · SAMPLE REVIEWS</text>"##,
                 cx, cy, cx, cy
             );
             col += 1;
@@ -1552,7 +2100,7 @@ fn render_demo_watermark_overlay(svg: &mut String, page_w: f32, page_h: f32) {
     let by = 4.5f32;
     let _ = write!(
         svg,
-        r##"<g pointer-events="none"><rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="8.5" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/><text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="8.6" fill="#B91C1C">DEMO MODE — FAKE SAMPLE DATA</text></g>"##,
+        r##"<g pointer-events="none"><rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="8.5" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/><text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="8.6" fill="#B91C1C">DEMO MODE — FAKE SAMPLE DATA</text></g>"##,
         bx,
         by,
         badge_w,
@@ -1571,6 +2119,173 @@ fn header_scale_for(header_size: &str) -> f32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_header_qr_cluster_svg(
+    svg: &mut String,
+    theme: &BrandTheme,
+    slots: &[QrSlotSpec<'_>],
+    hx: f32,
+    hy: f32,
+    hdr_w: f32,
+    hdr_h: f32,
+    h_scale: f32,
+    is_landscape: bool,
+) -> (f32, Vec<PosterEditHotspot>) {
+    let mut hotspots = Vec::new();
+    if slots.is_empty() {
+        return (0.0, hotspots);
+    }
+
+    let qr_ref_h = hdr_h.min((if is_landscape { 112.0 } else { 130.0 }) * h_scale);
+    if slots.len() == 1 {
+        let slot = &slots[0];
+        if !is_landscape {
+            let scan_pt = 8.4f32;
+            let scan_w = measure_text_width_pt(slot.label, FontWeight::Bold, scan_pt);
+            let qr_sz = (qr_ref_h - 32.0).clamp(52.0, 96.0);
+            let col_w = qr_sz.max(scan_w).max(88.0) + 16.0;
+            let col_cx = hx + hdr_w - 10.0 - col_w * 0.5;
+            let label_qr_gap = 4.5f32;
+            let stack_h = scan_pt + label_qr_gap + qr_sz;
+            let stack_top = hy + (hdr_h - stack_h) * 0.5;
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                col_cx,
+                stack_top + scan_pt * 0.85,
+                scan_pt,
+                theme.ink,
+                xml_escape(slot.label)
+            );
+            let qx = col_cx - qr_sz * 0.5;
+            let qy = stack_top + scan_pt + label_qr_gap;
+            render_vector_qr_svg(svg, slot.url, qx, qy, qr_sz, theme.ink);
+            hotspots.push(PosterEditHotspot {
+                kind: slot.kind.to_string(),
+                x_pt: col_cx - col_w * 0.5,
+                y_pt: stack_top - 3.0,
+                width_pt: col_w,
+                height_pt: stack_h + 6.0,
+            });
+            return (col_w + 14.0, hotspots);
+        } else {
+            let scan_pt = (8.4 * h_scale).clamp(7.6, 10.5);
+            let scan_w = measure_text_width_pt(slot.label, FontWeight::Bold, scan_pt);
+            let label_qr_gap = 4.5f32;
+            let qr_sz = (qr_ref_h - scan_pt - label_qr_gap - 16.0).clamp(50.0, 106.0);
+            let qr_col_w = qr_sz.max(scan_w) + 12.0;
+            let qr_col_cx = hx + hdr_w - 12.0 - qr_col_w * 0.5;
+            let stack_h = scan_pt + label_qr_gap + qr_sz;
+            let stack_top = hy + (hdr_h - stack_h) * 0.5;
+
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                qr_col_cx,
+                stack_top + scan_pt * 0.85,
+                scan_pt,
+                theme.ink,
+                xml_escape(slot.label)
+            );
+            let qx = qr_col_cx - qr_sz * 0.5;
+            let qy = stack_top + scan_pt + label_qr_gap;
+            render_vector_qr_svg(svg, slot.url, qx, qy, qr_sz, theme.ink);
+            hotspots.push(PosterEditHotspot {
+                kind: slot.kind.to_string(),
+                x_pt: qr_col_cx - qr_col_w * 0.5,
+                y_pt: stack_top - 3.0,
+                width_pt: qr_col_w,
+                height_pt: stack_h + 6.0,
+            });
+            return (12.0 + qr_col_w + 16.0, hotspots);
+        }
+    }
+
+    // Two QR codes side-by-side: dynamically sized to fit cleanly without crowding title or score
+    let pair_gap = if is_landscape { 10.0f32 } else { 8.0f32 };
+    let right_pad = if is_landscape { 12.0f32 } else { 10.0f32 };
+    let max_cluster_w = if is_landscape {
+        (hdr_w * 0.30).clamp(150.0, 232.0)
+    } else {
+        ((hdr_w - 36.0) * 0.42).clamp(144.0, 212.0)
+    };
+    let max_unit_w = ((max_cluster_w - pair_gap) * 0.5).max(62.0);
+    let base_pt = if is_landscape {
+        (8.0 * h_scale).clamp(7.2, 9.8)
+    } else {
+        (7.8 * h_scale).clamp(7.0, 9.2)
+    };
+
+    let (pt0, lines0) = fit_qr_label_lines(slots[0].label, max_unit_w - 4.0, base_pt, 6.5);
+    let (pt1, lines1) = fit_qr_label_lines(slots[1].label, max_unit_w - 4.0, base_pt, 6.5);
+    let used_pt = pt0.min(pt1);
+    let line_h = used_pt * 1.15;
+    let max_lines = lines0.len().max(lines1.len());
+    let label_h = (max_lines as f32) * line_h;
+    let label_qr_gap = 4.0f32;
+
+    let qr_sz = (qr_ref_h - label_h - label_qr_gap - 18.0)
+        .min(max_unit_w - 6.0)
+        .clamp(46.0, if is_landscape { 92.0 } else { 78.0 });
+
+    let mut max_line_w = 0.0f32;
+    for line in lines0.iter().chain(lines1.iter()) {
+        max_line_w = max_line_w.max(measure_text_width_pt(line, FontWeight::Bold, used_pt));
+    }
+    let unit_w = qr_sz.max(max_line_w).min(max_unit_w - 4.0) + 6.0;
+    let cluster_w = 2.0 * unit_w + pair_gap;
+    let cluster_left = hx + hdr_w - right_pad - cluster_w;
+
+    let stack_h = label_h + label_qr_gap + qr_sz;
+    let stack_top = hy + (hdr_h - stack_h) * 0.5;
+    let qr_y = stack_top + label_h + label_qr_gap;
+
+    // Subtle vertical divider between the two QR units
+    let div_x = cluster_left + unit_w + pair_gap * 0.5;
+    let _ = write!(
+        svg,
+        r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="{}" stroke-width="0.8"/>"#,
+        div_x,
+        stack_top + 2.0,
+        div_x,
+        qr_y + qr_sz - 2.0,
+        theme.header_border
+    );
+
+    let all_lines = [&lines0, &lines1];
+    for (idx, slot) in slots.iter().take(2).enumerate() {
+        let unit_left = cluster_left + (idx as f32) * (unit_w + pair_gap);
+        let unit_cx = unit_left + unit_w * 0.5;
+        let lines = all_lines[idx];
+        let this_h = (lines.len() as f32) * line_h;
+        let mut ly = stack_top + (label_h - this_h);
+        for line in lines {
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                unit_cx,
+                ly + used_pt * 0.85,
+                used_pt,
+                theme.ink,
+                xml_escape(line)
+            );
+            ly += line_h;
+        }
+        let qx = unit_cx - qr_sz * 0.5;
+        render_vector_qr_svg(svg, slot.url, qx, qr_y, qr_sz, theme.ink);
+        hotspots.push(PosterEditHotspot {
+            kind: slot.kind.to_string(),
+            x_pt: unit_left - 1.5,
+            y_pt: stack_top - 3.0,
+            width_pt: unit_w + 3.0,
+            height_pt: stack_h + 6.0,
+        });
+    }
+
+    let reserved = right_pad + cluster_w + if is_landscape { 14.0 } else { 10.0 };
+    (reserved, hotspots)
+}
+
 /// Renders both the Main Single-Page Review Poster SVG and the Standalone Counter QR Card SVG,
 /// along with the exact `LayoutFitReport`.
 pub fn render_poster_and_qr_svgs(
@@ -1581,7 +2296,13 @@ pub fn render_poster_and_qr_svgs(
     let platform = Platform::from_str_lossy(&profile.platform)?;
     let theme = theme_for(platform);
     let locale = profile.poster_locale.as_str();
-    let strings = get_poster_strings(locale);
+    let main_qr_slots = active_qr_slots(
+        profile,
+        locale,
+        layout.show_qr_on_main,
+        layout.show_read_qr_on_main,
+    );
+    let has_any_main_qr = !main_qr_slots.is_empty();
 
     let (page_w, page_h) = page_dimensions_pt(&layout.page_format, &layout.orientation);
     let is_landscape = page_w > page_h;
@@ -1615,7 +2336,7 @@ pub fn render_poster_and_qr_svgs(
         // full-width review grid so it takes only the space it needs and reviews flow beside & underneath!
         let content_h = page_h - 2.0 * margin - footer_h;
         (margin, margin, page_w - 2.0 * margin, content_h)
-    } else if !layout.show_qr_on_main {
+    } else if !has_any_main_qr {
         // Compact Top Header Banner (no QR): slimmer horizontal 2-column bar so the reclaimed vertical
         // height goes directly to fitting more reviews at larger font sizes!
         let hdr_w = page_w - 2.0 * margin;
@@ -1643,50 +2364,30 @@ pub fn render_poster_and_qr_svgs(
         let lx = hx + 24.0;
         let left_text_max_w = (hdr_w - 24.0 - score_block_w - 26.0).max(160.0);
 
+        let pill_pt = (7.8 * h_scale).clamp(7.0, 9.4);
+        let sup_pt = (8.4 * h_scale).clamp(7.5, 10.2);
         let title_pt = if is_landscape {
-            (16.0 * h_scale).clamp(13.0, 21.0)
+            (15.8 * h_scale).clamp(13.0, 21.5)
         } else {
-            (15.2 * h_scale).clamp(12.5, 20.0)
+            (15.0 * h_scale).clamp(12.5, 20.5)
         };
-        let title_lines: Vec<String> = wrap_text_lines(&profile.store_name, left_text_max_w, FontWeight::Bold, title_pt)
-            .into_iter()
-            .take(2)
-            .collect();
+        let sub_pt = (8.4 * h_scale).clamp(7.5, 10.2);
 
-        let pill_pt = (7.7 * h_scale).clamp(7.0, 9.2);
-        let pill_h = pill_pt * 1.78;
-        let pill_w = measure_text_width_pt(platform.display_name(), FontWeight::Bold, pill_pt)
-            + pill_pt * 2.25;
-        let sub_pt = (8.4 * h_scale).clamp(7.5, 10.0);
-        let sub_trimmed = profile.store_subtitle.trim();
-        let sub_inline_avail = left_text_max_w - pill_w - 8.0;
-        let (sub_inline, sub_lines): (bool, Vec<String>) = if sub_trimmed.is_empty() {
-            (true, Vec::new())
-        } else if sub_inline_avail >= 90.0
-            && measure_text_width_pt(sub_trimmed, FontWeight::Regular, sub_pt) <= sub_inline_avail
-        {
-            (true, vec![sub_trimmed.to_string()])
-        } else {
-            (
-                false,
-                wrap_text_lines(sub_trimmed, left_text_max_w, FontWeight::Regular, sub_pt)
-                    .into_iter()
-                    .take(2)
-                    .collect(),
-            )
-        };
+        let info_m = measure_store_info_block(
+            profile,
+            platform,
+            left_text_max_w,
+            pill_pt,
+            sup_pt,
+            title_pt,
+            sub_pt,
+            3,
+        );
 
-        let title_block_h = (title_lines.len() as f32) * (title_pt * 1.15);
-        let meta_block_h = if sub_inline || sub_lines.is_empty() {
-            pill_h
-        } else {
-            pill_h + 3.5 + (sub_lines.len() as f32) * (sub_pt * 1.25)
-        };
-        let left_content_h = title_block_h + 4.5 + meta_block_h;
-        let pad_y = (8.5 * h_scale).clamp(7.0, 12.0);
-        let hdr_h = (left_content_h + 2.0 * pad_y)
+        let pad_y = (8.0 * h_scale).clamp(6.5, 11.5);
+        let hdr_h = (info_m.total_h + 2.0 * pad_y)
             .max(score_box_h + 14.0)
-            .clamp(52.0, 120.0);
+            .clamp(50.0, 185.0);
 
         let _ = write!(
             svg,
@@ -1702,57 +2403,14 @@ pub fn render_poster_and_qr_svgs(
             theme.accent
         );
 
-        // Vertically centered left stack (Store Name + Platform pill & Subtitle)
-        let left_stack_top = hy + (hdr_h - left_content_h) * 0.5;
-        let mut ly = left_stack_top;
-        for tl in &title_lines {
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-                lx,
-                ly + title_pt * 0.84,
-                title_pt,
-                theme.ink,
-                xml_escape(tl)
-            );
-            ly += title_pt * 1.15;
-        }
-        ly += 4.5;
-        let _ = render_platform_pill_svg(&mut svg, &theme, lx, ly, pill_pt);
-        if sub_inline {
-            if let Some(first_sub) = sub_lines.first() {
-                let _ = write!(
-                    svg,
-                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
-                    lx + pill_w + 8.0,
-                    ly + pill_h * 0.5 + sub_pt * 0.34,
-                    sub_pt,
-                    theme.ink_muted,
-                    xml_escape(first_sub)
-                );
-            }
-        } else {
-            ly += pill_h + 3.5;
-            for sl in &sub_lines {
-                let _ = write!(
-                    svg,
-                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
-                    lx,
-                    ly + sub_pt * 0.84,
-                    sub_pt,
-                    theme.ink_muted,
-                    xml_escape(sl)
-                );
-                ly += sub_pt * 1.25;
-            }
-        }
-        main_edit_hotspots.push(PosterEditHotspot {
-            kind: "store_info".to_string(),
-            x_pt: lx - 4.0,
-            y_pt: left_stack_top - 3.0,
-            width_pt: left_text_max_w + 8.0,
-            height_pt: left_content_h + 6.0,
-        });
+        let left_stack_top = hy + (hdr_h - info_m.total_h) * 0.5;
+        main_edit_hotspots.push(draw_store_info_block_svg(
+            &mut svg,
+            &theme,
+            &info_m,
+            lx,
+            left_stack_top,
+        ));
 
         // Vertically centered compact Score Pill on the right
         let score_x = hx + hdr_w - 12.0 - score_block_w;
@@ -1764,7 +2422,7 @@ pub fn render_poster_and_qr_svgs(
         );
         let _ = write!(
             svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
             score_x + 10.0,
             score_y + score_box_h * 0.5 + score_num_pt * 0.32,
             score_num_pt,
@@ -1785,7 +2443,7 @@ pub fn render_poster_and_qr_svgs(
         );
         let _ = write!(
             svg,
-            r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="600" font-size="{:.2}" fill="{}">{}</text>"#,
+            r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="600" font-size="{:.2}" fill="{}">{}</text>"#,
             stars_x,
             stars_y + icon_sz + 4.0 + based_pt * 0.82,
             based_pt,
@@ -1802,11 +2460,70 @@ pub fn render_poster_and_qr_svgs(
         )
     } else {
         // Top Header Banner WITH QR (used by both `classic_grid` and `spotlight_hero`)
+        // Adaptive height: compact when superscript/subscript are short or empty (reclaiming vertical space
+        // for reviews and removing dead white space), and smoothly taller when multi-line!
         let hdr_w = page_w - 2.0 * margin;
-        let base_hdr_h = if is_landscape { 100.0 } else { 126.0 };
-        let hdr_h = (base_hdr_h * h_scale).clamp(86.0, 178.0);
         let hx = margin;
         let hy = margin;
+        let based_str = format_based_on_reviews(profile.total_review_count, platform, locale);
+
+        let base_qr_hdr_h = (if is_landscape { 88.0 } else { 98.0 } * h_scale).clamp(80.0, 164.0);
+        // Probe QR cluster width once at base_qr_hdr_h (deterministic width due to qr_ref_h cap)
+        let mut probe_svg = String::new();
+        let (qr_reserved_w, _) = draw_header_qr_cluster_svg(
+            &mut probe_svg,
+            &theme,
+            &main_qr_slots,
+            hx,
+            hy,
+            hdr_w,
+            base_qr_hdr_h,
+            h_scale,
+            is_landscape,
+        );
+
+        let hdr_h = if !is_landscape {
+            let left_col_w = (hdr_w - 26.0 - qr_reserved_w - 8.0).max(180.0);
+            let pill_pt = (8.3 * h_scale).clamp(7.6, 10.0);
+            let sup_pt = (8.8 * h_scale).clamp(8.0, 10.6);
+            let title_pt = (17.2 * h_scale).clamp(13.8, 23.5);
+            let sub_pt = (8.8 * h_scale).clamp(7.8, 10.6);
+            let info_m = measure_store_info_block(
+                profile, platform, left_col_w, pill_pt, sup_pt, title_pt, sub_pt, 3,
+            );
+            let strip_h = (32.0 * h_scale).clamp(26.0, 42.0);
+            let pad_y = (9.5 * h_scale).clamp(7.5, 13.0);
+            let strip_gap = (7.0 * h_scale).clamp(5.5, 10.0);
+            let left_needed_h = pad_y * 2.0 + info_m.total_h + strip_gap + strip_h;
+            left_needed_h.max(base_qr_hdr_h).clamp(86.0, 235.0)
+        } else {
+            let score_num_pt = (26.0 * h_scale).clamp(20.0, 36.0);
+            let icon_sz = (13.8 * h_scale).clamp(11.0, 18.0);
+            let stars_w = 5.0 * icon_sz + 4.0 * (icon_sz * 0.22);
+            let based_pt = (8.3 * h_scale).clamp(7.5, 10.0);
+            let based_w = measure_text_width_pt(&based_str, FontWeight::SemiBold, based_pt);
+            let score_block_w = score_num_pt * 1.65 + stars_w.max(based_w) + 28.0;
+            let left_text_max_w = (hdr_w - 34.0 - qr_reserved_w - score_block_w - 16.0).max(160.0);
+
+            let pill_pt = (8.5 * h_scale).clamp(7.8, 10.4);
+            let sup_pt = (9.1 * h_scale).clamp(8.0, 11.0);
+            let title_pt = (18.0 * h_scale).clamp(14.0, 24.5);
+            let sub_pt = (9.2 * h_scale).clamp(8.0, 11.2);
+            let info_m = measure_store_info_block(
+                profile,
+                platform,
+                left_text_max_w,
+                pill_pt,
+                sup_pt,
+                title_pt,
+                sub_pt,
+                3,
+            );
+            let pad_y = (10.5 * h_scale).clamp(8.0, 14.0);
+            (info_m.total_h + 2.0 * pad_y)
+                .max(base_qr_hdr_h)
+                .clamp(84.0, 220.0)
+        };
 
         let _ = write!(
             svg,
@@ -1819,112 +2536,66 @@ pub fn render_poster_and_qr_svgs(
             r#"<rect x="{:.2}" y="{:.2}" width="6" height="{:.2}" rx="3" fill="{}"/>"#,
             hx + 12.0,
             hy + 14.0,
-            hdr_h - 28.0,
+            (hdr_h - 28.0).max(24.0),
             theme.accent
         );
 
-        let based_str = format_based_on_reviews(profile.total_review_count, platform, locale);
+        let (qr_reserved_w, qr_hotspots) = draw_header_qr_cluster_svg(
+            &mut svg,
+            &theme,
+            &main_qr_slots,
+            hx,
+            hy,
+            hdr_w,
+            hdr_h,
+            h_scale,
+            is_landscape,
+        );
+        main_edit_hotspots.extend(qr_hotspots);
 
         if !is_landscape {
-            // Portrait Top Header: Stacked Left Column (Full-width Store Title + Inline Score Bar below) + Compact Right QR Column
-            let scan_pt = 8.4f32;
-            let scan_w = measure_text_width_pt(strings.scan_title, FontWeight::Bold, scan_pt);
-            let qr_sz = (hdr_h - 36.0).clamp(52.0, 96.0);
-            let col_w = qr_sz.max(scan_w).max(88.0) + 16.0;
-            let col_cx = hx + hdr_w - 10.0 - col_w * 0.5;
-            let label_qr_gap = 4.5f32;
-            let stack_h = scan_pt + label_qr_gap + qr_sz;
-            let stack_top = hy + (hdr_h - stack_h) * 0.5;
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-                col_cx,
-                stack_top + scan_pt * 0.85,
-                scan_pt,
-                theme.ink,
-                xml_escape(strings.scan_title)
-            );
-            let qx = col_cx - qr_sz * 0.5;
-            let qy = stack_top + scan_pt + label_qr_gap;
-            render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qy, qr_sz, theme.ink);
-            main_edit_hotspots.push(PosterEditHotspot {
-                kind: "qr_url".to_string(),
-                x_pt: col_cx - col_w * 0.5,
-                y_pt: stack_top - 3.0,
-                width_pt: col_w,
-                height_pt: stack_h + 6.0,
-            });
-            let qr_reserved_w = col_w + 14.0;
-
+            // Portrait Top Header: Vertically balanced Left Stack (Platform + Superscript -> Title -> Subscript -> Score Bar)
             let lx = hx + 26.0;
             let left_col_w = (hdr_w - 26.0 - qr_reserved_w - 8.0).max(180.0);
-            let title_block_top = hy + (10.0 * h_scale).clamp(8.0, 14.0);
-            let mut ly = title_block_top;
+            let pill_pt = (8.3 * h_scale).clamp(7.6, 10.0);
+            let sup_pt = (8.8 * h_scale).clamp(8.0, 10.6);
+            let title_pt = (17.2 * h_scale).clamp(13.8, 23.5);
+            let sub_pt = (8.8 * h_scale).clamp(7.8, 10.6);
+            let info_m = measure_store_info_block(
+                profile, platform, left_col_w, pill_pt, sup_pt, title_pt, sub_pt, 3,
+            );
 
-            let pill_pt = (8.4 * h_scale).clamp(7.8, 10.0);
-            let pill_h = render_platform_pill_svg(&mut svg, &theme, lx, ly, pill_pt);
+            let strip_h = (32.0 * h_scale).clamp(26.0, 42.0);
+            let strip_gap = (7.5 * h_scale).clamp(5.5, 11.0);
+            let combined_left_h = info_m.total_h + strip_gap + strip_h;
+            let stack_top = hy + ((hdr_h - combined_left_h) * 0.5).max(7.5);
 
-            if !profile.store_subtitle.trim().is_empty() {
-                let pill_label = platform.display_name();
-                let pill_w = measure_text_width_pt(pill_label, FontWeight::Bold, pill_pt) + pill_pt * 2.3;
-                let sub_pt = (8.8 * h_scale).clamp(8.0, 10.5);
-                let sub_avail = (left_col_w - pill_w - 10.0).max(80.0);
-                let sub_lines = wrap_text_lines(&profile.store_subtitle, sub_avail, FontWeight::Regular, sub_pt);
-                if let Some(first_sub) = sub_lines.first() {
-                    let _ = write!(
-                        svg,
-                        r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
-                        lx + pill_w + 8.0,
-                        ly + pill_h * 0.5 + sub_pt * 0.34,
-                        sub_pt,
-                        theme.ink_muted,
-                        xml_escape(first_sub)
-                    );
-                }
-            }
-            ly += pill_h + (5.0 * h_scale).clamp(4.0, 8.0);
-
-            let title_pt = (17.5 * h_scale).clamp(14.0, 24.0);
-            let title_lines = wrap_text_lines(&profile.store_name, left_col_w, FontWeight::Bold, title_pt);
-            for tl in title_lines.iter().take(2) {
-                let _ = write!(
-                    svg,
-                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-                    lx,
-                    ly + title_pt * 0.84,
-                    title_pt,
-                    theme.ink,
-                    xml_escape(tl)
-                );
-                ly += title_pt * 1.15;
-            }
-            main_edit_hotspots.push(PosterEditHotspot {
-                kind: "store_info".to_string(),
-                x_pt: lx - 4.0,
-                y_pt: title_block_top - 3.0,
-                width_pt: left_col_w + 8.0,
-                height_pt: (ly - title_block_top).max(title_pt) + 6.0,
-            });
+            main_edit_hotspots.push(draw_store_info_block_svg(
+                &mut svg,
+                &theme,
+                &info_m,
+                lx,
+                stack_top,
+            ));
 
             // Bottom Score Strip inside Portrait Header
-            let strip_h = (34.0 * h_scale).clamp(28.0, 44.0);
-            let strip_y = (hy + hdr_h - strip_h - 10.0).max(ly + 3.0);
+            let strip_y = stack_top + info_m.total_h + strip_gap;
             let _ = write!(
                 svg,
                 r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="8" fill="{}"/>"#,
                 lx, strip_y, left_col_w, strip_h, theme.accent_soft
             );
-            let score_num_pt = (18.5 * h_scale).clamp(15.0, 24.0);
+            let score_num_pt = (18.0 * h_scale).clamp(14.5, 23.5);
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
                 lx + 10.0,
                 strip_y + strip_h * 0.5 + score_num_pt * 0.34,
                 score_num_pt,
                 theme.ink,
                 profile.overall_rating
             );
-            let icon_sz = (12.5 * h_scale).clamp(10.5, 16.0);
+            let icon_sz = (12.2 * h_scale).clamp(10.2, 15.8);
             let stars_x = lx + 14.0 + score_num_pt * 1.6;
             render_rating_icons_svg(
                 &mut svg,
@@ -1944,7 +2615,7 @@ pub fn render_poster_and_qr_svgs(
             }
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="600" font-size="{:.2}" fill="{}">{}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="600" font-size="{:.2}" fill="{}">{}</text>"#,
                 stars_x + stars_w + 10.0,
                 strip_y + strip_h * 0.5 + based_pt * 0.35,
                 based_pt,
@@ -1952,38 +2623,8 @@ pub fn render_poster_and_qr_svgs(
                 xml_escape(&based_str)
             );
         } else {
-            // Landscape Top Header: Spacious 3-Column Single Row (Store Title | Score Pill | Stacked QR Unit)
-            let scan_pt = (8.4 * h_scale).clamp(7.6, 10.5);
-            let scan_w = measure_text_width_pt(strings.scan_title, FontWeight::Bold, scan_pt);
-            let label_qr_gap = 4.5f32;
-            let qr_sz = (hdr_h - scan_pt - label_qr_gap - 16.0).clamp(50.0, 106.0);
-            let qr_col_w = qr_sz.max(scan_w) + 12.0;
-            let qr_col_cx = hx + hdr_w - 12.0 - qr_col_w * 0.5;
-            let stack_h = scan_pt + label_qr_gap + qr_sz;
-            let stack_top = hy + (hdr_h - stack_h) * 0.5;
-
-            let _ = write!(
-                svg,
-                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-                qr_col_cx,
-                stack_top + scan_pt * 0.85,
-                scan_pt,
-                theme.ink,
-                xml_escape(strings.scan_title)
-            );
-            let qx = qr_col_cx - qr_sz * 0.5;
-            let qy = stack_top + scan_pt + label_qr_gap;
-            render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qy, qr_sz, theme.ink);
-            main_edit_hotspots.push(PosterEditHotspot {
-                kind: "qr_url".to_string(),
-                x_pt: qr_col_cx - qr_col_w * 0.5,
-                y_pt: stack_top - 3.0,
-                width_pt: qr_col_w,
-                height_pt: stack_h + 6.0,
-            });
-
-            let qr_reserved_w = 12.0 + qr_col_w + 16.0;
-
+            // Landscape Top Header: Spacious 3-Column Single Row
+            // (Platform + Superscript -> Store Title -> Optional Subscript | Score Pill | Stacked QR Unit(s))
             let score_num_pt = (26.0 * h_scale).clamp(20.0, 36.0);
             let icon_sz = (13.8 * h_scale).clamp(11.0, 18.0);
             let stars_w = 5.0 * icon_sz + 4.0 * (icon_sz * 0.22);
@@ -1992,53 +2633,34 @@ pub fn render_poster_and_qr_svgs(
             let score_block_w = score_num_pt * 1.65 + stars_w.max(based_w) + 28.0;
 
             let left_text_max_w = (hdr_w - 34.0 - qr_reserved_w - score_block_w - 16.0).max(160.0);
-
             let lx = hx + 28.0;
-            let mut ly = hy + (12.0 * h_scale).clamp(9.0, 16.0);
-            let pill_h = render_platform_pill_svg(&mut svg, &theme, lx, ly, (8.8 * h_scale).clamp(8.0, 10.5));
-            ly += pill_h + (6.0 * h_scale).clamp(4.0, 9.0);
 
-            let title_block_top = ly;
-            let title_pt = (18.0 * h_scale).clamp(14.0, 25.0);
-            let title_lines = wrap_text_lines(&profile.store_name, left_text_max_w, FontWeight::Bold, title_pt);
-            for tl in title_lines.iter().take(2) {
-                let _ = write!(
-                    svg,
-                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
-                    lx,
-                    ly + title_pt * 0.84,
-                    title_pt,
-                    theme.ink,
-                    xml_escape(tl)
-                );
-                ly += title_pt * 1.16;
-            }
-            if !profile.store_subtitle.trim().is_empty() && ly + 11.0 < hy + hdr_h - 6.0 {
-                let sub_pt = (9.6 * h_scale).clamp(8.5, 11.5);
-                let sub_lines = wrap_text_lines(&profile.store_subtitle, left_text_max_w, FontWeight::Regular, sub_pt);
-                if let Some(first_sub) = sub_lines.first() {
-                    let _ = write!(
-                        svg,
-                        r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
-                        lx,
-                        ly + sub_pt * 0.90,
-                        sub_pt,
-                        theme.ink_muted,
-                        xml_escape(first_sub)
-                    );
-                    ly += sub_pt * 1.20;
-                }
-            }
-            main_edit_hotspots.push(PosterEditHotspot {
-                kind: "store_info".to_string(),
-                x_pt: lx - 4.0,
-                y_pt: title_block_top - 3.0,
-                width_pt: left_text_max_w + 8.0,
-                height_pt: (ly - title_block_top).max(title_pt) + 6.0,
-            });
+            let pill_pt = (8.5 * h_scale).clamp(7.8, 10.4);
+            let sup_pt = (9.1 * h_scale).clamp(8.0, 11.0);
+            let title_pt = (18.0 * h_scale).clamp(14.0, 24.5);
+            let sub_pt = (9.2 * h_scale).clamp(8.0, 11.2);
+            let info_m = measure_store_info_block(
+                profile,
+                platform,
+                left_text_max_w,
+                pill_pt,
+                sup_pt,
+                title_pt,
+                sub_pt,
+                3,
+            );
+
+            let info_top = hy + ((hdr_h - info_m.total_h) * 0.5).max(8.0);
+            main_edit_hotspots.push(draw_store_info_block_svg(
+                &mut svg,
+                &theme,
+                &info_m,
+                lx,
+                info_top,
+            ));
 
             let score_x = hx + hdr_w - qr_reserved_w - score_block_w;
-            let score_box_h = (hdr_h - 24.0).clamp(54.0, 116.0);
+            let score_box_h = (hdr_h.min(130.0 * h_scale) - 22.0).clamp(54.0, 116.0);
             let score_y = hy + (hdr_h - score_box_h) * 0.5;
             let _ = write!(
                 svg,
@@ -2048,7 +2670,7 @@ pub fn render_poster_and_qr_svgs(
             let num_y = score_y + score_box_h * 0.5 + score_num_pt * 0.28;
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{:.1}</text>"#,
                 score_x + 12.0,
                 num_y,
                 score_num_pt,
@@ -2068,7 +2690,7 @@ pub fn render_poster_and_qr_svgs(
             );
             let _ = write!(
                 svg,
-                r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="600" font-size="{:.2}" fill="{}">{}</text>"#,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="600" font-size="{:.2}" fill="{}">{}</text>"#,
                 stars_x,
                 stars_y + icon_sz + based_pt + 4.0,
                 based_pt,
@@ -2093,7 +2715,13 @@ pub fn render_poster_and_qr_svgs(
         cards_avail_h,
         is_landscape,
         if embed_sidebar_card {
-            Some((profile, platform, h_scale, layout.show_qr_on_main))
+            Some((
+                profile,
+                platform,
+                h_scale,
+                layout.show_qr_on_main,
+                layout.show_read_qr_on_main,
+            ))
         } else {
             None
         },
@@ -2143,6 +2771,7 @@ pub fn render_poster_and_qr_svgs(
                 store_card_w,
                 h_scale,
                 layout.show_qr_on_main,
+                layout.show_read_qr_on_main,
             );
             emb_h = h;
             main_edit_hotspots.extend(sbc_hotspots);
@@ -2150,7 +2779,7 @@ pub fn render_poster_and_qr_svgs(
             let empty_w = (cards_w - store_card_w - 14.0).max(120.0);
             let _ = write!(
                 svg,
-                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="12" fill="{}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="600" font-size="12" fill="{}">Select or drag reviews on the left.</text>"#,
+                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="12" fill="{}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="600" font-size="12" fill="{}">Select or drag reviews on the left.</text>"#,
                 empty_x,
                 cards_y,
                 empty_w,
@@ -2164,7 +2793,7 @@ pub fn render_poster_and_qr_svgs(
         } else {
             let _ = write!(
                 svg,
-                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="12" fill="{}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="600" font-size="13" fill="{}">Select or drag reviews from the left to place them on this poster.</text>"#,
+                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="12" fill="{}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="600" font-size="13" fill="{}">Select or drag reviews from the left to place them on this poster.</text>"#,
                 cards_x,
                 cards_y,
                 cards_w,
@@ -2207,6 +2836,7 @@ pub fn render_poster_and_qr_svgs(
                 col_w,
                 h_scale,
                 layout.show_qr_on_main,
+                layout.show_read_qr_on_main,
             );
             main_edit_hotspots.extend(sbc_hotspots);
         }
@@ -2283,7 +2913,7 @@ pub fn render_poster_and_qr_svgs(
     let fy = page_h - margin * 0.55;
     let _ = write!(
         svg,
-        r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="400" font-size="8.5" fill="{}">{}</text>"#,
+        r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="400" font-size="8.5" fill="{}">{}</text>"#,
         page_w * 0.5,
         fy,
         theme.ink_faint,
@@ -2305,8 +2935,13 @@ pub fn render_poster_and_qr_svgs(
         None
     };
 
+    let (card_leave_qr, card_read_qr) = if !layout.show_qr_on_main && !layout.show_read_qr_on_main {
+        (true, false)
+    } else {
+        (layout.show_qr_on_main, layout.show_read_qr_on_main)
+    };
     let (standalone_qr_svg, qr_card_edit_hotspots) =
-        render_standalone_qr_card_with_hotspots(profile)?;
+        render_standalone_qr_card_with_hotspots(profile, card_leave_qr, card_read_qr)?;
 
     Ok(PosterRenderResult {
         main_poster_svg: svg,
@@ -2334,16 +2969,18 @@ pub fn render_poster_and_qr_svgs(
 /// Always generates the standalone printable Counter / Table-Tent QR Card (`298 x 420 pt`, A6 portrait)
 /// even when the user removes the QR code from the main review poster.
 pub fn render_standalone_qr_card_svg(profile: &StoreProfile) -> Result<String, String> {
-    Ok(render_standalone_qr_card_with_hotspots(profile)?.0)
+    Ok(render_standalone_qr_card_with_hotspots(profile, true, false)?.0)
 }
 
 fn render_standalone_qr_card_with_hotspots(
     profile: &StoreProfile,
+    show_leave_qr: bool,
+    show_read_qr: bool,
 ) -> Result<(String, Vec<PosterEditHotspot>), String> {
     let platform = Platform::from_str_lossy(&profile.platform)?;
     let theme = theme_for(platform);
     let locale = profile.poster_locale.as_str();
-    let strings = get_poster_strings(locale);
+    let slots = active_qr_slots(profile, locale, show_leave_qr, show_read_qr);
 
     let w = 297.64f32; // A6 width (105 mm)
     let h = 419.53f32; // A6 height (148 mm)
@@ -2376,33 +3013,106 @@ fn render_standalone_qr_card_with_hotspots(
         theme.accent
     );
 
-    // Centered platform badge
-    let pill_label = platform.display_name();
-    let pill_text_w = measure_text_width_pt(pill_label, FontWeight::Bold, 10.5);
-    let pill_w = pill_text_w + 30.0;
-    let _ = render_platform_pill_svg(&mut svg, &theme, (w - pill_w) * 0.5, 46.0, 10.5);
+    // Platform badge + optional Superscript (always right of the platform pill!)
+    let card_content_w = w - 64.0;
+    let info_top_y = 44.0f32;
+    let mut cy = info_top_y;
+    let pill_pt = 9.5f32;
+    let (pill_w, pill_h) = measure_platform_pill_dims(platform, pill_pt);
+    let sup_trimmed = profile.store_subtitle.trim();
+    if sup_trimmed.is_empty() {
+        let _ = render_platform_pill_svg(&mut svg, &theme, (w - pill_w) * 0.5, cy, pill_pt);
+        cy += pill_h + 10.0;
+    } else {
+        let sup_pt = 9.0f32;
+        let sup_gap = 7.0f32;
+        let sup_max_w = (card_content_w - pill_w - sup_gap).max(70.0);
+        let sup_lines: Vec<String> = wrap_text_lines(sup_trimmed, sup_max_w, FontWeight::Regular, sup_pt)
+            .into_iter()
+            .take(2)
+            .collect();
+        let sup_line_h = sup_pt * 1.22;
+        if sup_lines.len() == 1 {
+            let line_w = measure_text_width_pt(&sup_lines[0], FontWeight::Regular, sup_pt).min(sup_max_w);
+            let row_w = pill_w + sup_gap + line_w;
+            let row_x = (w - row_w) * 0.5;
+            let _ = render_platform_pill_svg(&mut svg, &theme, row_x, cy, pill_pt);
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="500" font-size="{:.2}" fill="{}">{}</text>"#,
+                row_x + pill_w + sup_gap,
+                cy + pill_h * 0.5 + sup_pt * 0.34,
+                sup_pt,
+                theme.ink_muted,
+                xml_escape(&sup_lines[0])
+            );
+            cy += pill_h + 10.0;
+        } else {
+            let row_x = 32.0f32;
+            let _ = render_platform_pill_svg(&mut svg, &theme, row_x, cy, pill_pt);
+            let mut sy = cy;
+            for line in &sup_lines {
+                let _ = write!(
+                    svg,
+                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="500" font-size="{:.2}" fill="{}">{}</text>"#,
+                    row_x + pill_w + sup_gap,
+                    sy + sup_pt * 0.86,
+                    sup_pt,
+                    theme.ink_muted,
+                    xml_escape(line)
+                );
+                sy += sup_line_h;
+            }
+            cy += pill_h.max((sup_lines.len() as f32) * sup_line_h) + 8.0;
+        }
+    }
 
     // Store Name
-    let title_y_start = 78.0f32;
-    let mut cy = title_y_start;
-    let name_lines = wrap_text_lines(&profile.store_name, w - 64.0, FontWeight::Bold, 16.5);
-    for nl in name_lines.iter().take(2) {
+    let name_lines: Vec<String> = wrap_text_lines(&profile.store_name, card_content_w, FontWeight::Bold, 16.0)
+        .into_iter()
+        .take(2)
+        .collect();
+    for nl in &name_lines {
         let _ = write!(
             svg,
-            r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="16.5" fill="{}">{}</text>"#,
+            r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="16.0" fill="{}">{}</text>"#,
             w * 0.5,
-            cy + 14.0,
+            cy + 13.5,
             theme.ink,
             xml_escape(nl)
         );
-        cy += 20.0;
+        cy += 19.0;
     }
+
+    // Optional Subscript below Store Name
+    let sub_trimmed = profile.store_subscript.trim();
+    if !sub_trimmed.is_empty() {
+        cy += 2.0;
+        let sub_pt = 9.0f32;
+        let sub_lines: Vec<String> = wrap_text_lines(sub_trimmed, card_content_w, FontWeight::Regular, sub_pt)
+            .into_iter()
+            .take(3)
+            .collect();
+        for sl in &sub_lines {
+            let _ = write!(
+                svg,
+                r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="400" font-size="{:.2}" fill="{}">{}</text>"#,
+                w * 0.5,
+                cy + sub_pt * 0.85,
+                sub_pt,
+                theme.ink_muted,
+                xml_escape(sl)
+            );
+            cy += sub_pt * 1.24;
+        }
+    }
+
     hotspots.push(PosterEditHotspot {
         kind: "store_info".to_string(),
         x_pt: 28.0,
-        y_pt: title_y_start - 4.0,
+        y_pt: info_top_y - 4.0,
         width_pt: w - 56.0,
-        height_pt: (cy - title_y_start).max(20.0) + 8.0,
+        height_pt: (cy - info_top_y).max(24.0) + 8.0,
     });
 
     // Current Overall Score badge
@@ -2413,7 +3123,7 @@ fn render_standalone_qr_card_with_hotspots(
     let rx_start = (w - row_w) * 0.5;
     let _ = write!(
         svg,
-        r#"<text x="{:.2}" y="{:.2}" font-family="Inter" font-weight="700" font-size="15.0" fill="{}">{:.1}</text>"#,
+        r#"<text x="{:.2}" y="{:.2}" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="15.0" fill="{}">{:.1}</text>"#,
         rx_start,
         cy + 12.5,
         theme.ink,
@@ -2428,31 +3138,96 @@ fn render_standalone_qr_card_with_hotspots(
         profile.overall_rating,
         "qr_card",
     );
-    cy += 26.0;
+    cy += 22.0;
 
-    // Large Vector QR Code
-    let qr_sz = 176.0f32;
-    let qx = (w - qr_sz) * 0.5;
-    let qr_y = cy;
-    render_vector_qr_svg(&mut svg, &profile.review_qr_url, qx, qr_y, qr_sz, theme.ink);
-    hotspots.push(PosterEditHotspot {
-        kind: "qr_url".to_string(),
-        x_pt: qx - 4.0,
-        y_pt: qr_y - 4.0,
-        width_pt: qr_sz + 8.0,
-        height_pt: qr_sz + 8.0,
-    });
-    cy += qr_sz + 26.0;
+    if slots.len() <= 1 {
+        let slot = slots.first().expect("standalone QR card always has at least 1 slot");
+        // Dynamically fit QR code into remaining A6 height so multi-line superscript/subscript never clips
+        let avail_for_qr_block = (h - 28.0 - cy).max(140.0);
+        let qr_sz = (avail_for_qr_block - 30.0).clamp(112.0, 176.0);
+        let block_h = qr_sz + 24.0;
+        let qr_y = cy + ((avail_for_qr_block - block_h) * 0.35).max(2.0);
+        let qx = (w - qr_sz) * 0.5;
+        render_vector_qr_svg(&mut svg, slot.url, qx, qr_y, qr_sz, theme.ink);
+        hotspots.push(PosterEditHotspot {
+            kind: slot.kind.to_string(),
+            x_pt: qx - 4.0,
+            y_pt: qr_y - 4.0,
+            width_pt: qr_sz + 8.0,
+            height_pt: qr_sz + 8.0,
+        });
+        let cta_y = qr_y + qr_sz + 22.0;
 
-    // Call to Action
-    let _ = write!(
-        svg,
-        r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter" font-weight="700" font-size="14.5" fill="{}">{}</text>"#,
-        w * 0.5,
-        cy,
-        theme.accent,
-        xml_escape(strings.scan_title)
-    );
+        // Call to Action
+        let _ = write!(
+            svg,
+            r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="14.0" fill="{}">{}</text>"#,
+            w * 0.5,
+            cta_y,
+            theme.accent,
+            xml_escape(slot.label)
+        );
+    } else {
+        // Dual QR codes neatly side-by-side on the A6 Counter Card
+        let avail_for_qr_block = (h - 28.0 - cy).max(125.0);
+        let qr_sz = (avail_for_qr_block - 44.0).clamp(84.0, 106.0);
+        let pair_gap = 16.0f32;
+        let slot_w = 112.0f32;
+        let pair_w = 2.0 * slot_w + pair_gap;
+        let pair_left = (w - pair_w) * 0.5;
+
+        let (pt0, lines0) = fit_qr_label_lines(slots[0].label, slot_w, 11.2, 8.8);
+        let (pt1, lines1) = fit_qr_label_lines(slots[1].label, slot_w, 11.2, 8.8);
+        let used_pt = pt0.min(pt1);
+        let line_h = used_pt * 1.22;
+        let max_label_h = (lines0.len().max(lines1.len()) as f32) * line_h;
+
+        let block_h = qr_sz + 14.0 + max_label_h;
+        let avail_bottom = h - 28.0;
+        let qr_y = (cy + ((avail_bottom - cy - block_h) * 0.42).max(12.0)).max(cy + 8.0);
+
+        // Subtle vertical divider between the two QR columns
+        let div_x = w * 0.5;
+        let _ = write!(
+            svg,
+            r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="{}" stroke-width="1.0"/>"#,
+            div_x,
+            qr_y + 4.0,
+            div_x,
+            qr_y + block_h - 2.0,
+            theme.header_border
+        );
+
+        let all_lines = [&lines0, &lines1];
+        for (idx, slot) in slots.iter().take(2).enumerate() {
+            let sx = pair_left + (idx as f32) * (slot_w + pair_gap);
+            let scx = sx + slot_w * 0.5;
+            let qx = scx - qr_sz * 0.5;
+            render_vector_qr_svg(&mut svg, slot.url, qx, qr_y, qr_sz, theme.ink);
+
+            let mut ly = qr_y + qr_sz + 14.0;
+            for line in all_lines[idx] {
+                let _ = write!(
+                    svg,
+                    r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" font-family="Inter, 'Noto Sans CJK TC', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'PingFang TC', 'PingFang SC', 'Hiragino Sans', 'Microsoft JhengHei', 'Microsoft YaHei', 'Malgun Gothic', 'Droid Sans Fallback', sans-serif" font-weight="700" font-size="{:.2}" fill="{}">{}</text>"#,
+                    scx,
+                    ly + used_pt * 0.85,
+                    used_pt,
+                    theme.accent,
+                    xml_escape(line)
+                );
+                ly += line_h;
+            }
+
+            hotspots.push(PosterEditHotspot {
+                kind: slot.kind.to_string(),
+                x_pt: sx - 2.0,
+                y_pt: qr_y - 4.0,
+                width_pt: slot_w + 4.0,
+                height_pt: block_h + 8.0,
+            });
+        }
+    }
 
     if is_demo {
         render_demo_watermark_overlay(&mut svg, w, h);
@@ -2540,9 +3315,11 @@ mod tests {
             mode: "live".to_string(),
             store_name: "Ceramiche d'Arte".to_string(),
             store_subtitle: "Via Roma 14 · Matera".to_string(),
+            store_subscript: String::new(),
             overall_rating: 4.9,
             total_review_count: 120,
             review_qr_url: "https://g.page/r/example/review".to_string(),
+            read_reviews_qr_url: "https://maps.google.com/?q=Ceramiche+d+Arte+Matera".to_string(),
             poster_locale: "it".to_string(),
             source_label: "Live".to_string(),
             captured_at: "2026-01-01T00:00:00Z".to_string(),
@@ -2574,6 +3351,271 @@ mod tests {
             assert_eq!(has_qr, show_qr, "qr_url hotspot mismatch for {template}/{orientation}/qr={show_qr}");
             assert!(res.qr_card_edit_hotspots.iter().any(|h| h.kind == "store_info"));
             assert!(res.qr_card_edit_hotspots.iter().any(|h| h.kind == "qr_url"));
+        }
+    }
+
+    #[test]
+    fn dual_and_optional_qr_combinations_fit_neatly_across_templates_and_orientations() {
+        let profile = StoreProfile {
+            platform: "google_maps".to_string(),
+            mode: "live".to_string(),
+            store_name: "Bottega del Caffè & Gelato".to_string(),
+            store_subtitle: "Via Roma 14 · Firenze".to_string(),
+            store_subscript: String::new(),
+            overall_rating: 4.8,
+            total_review_count: 214,
+            review_qr_url: "https://g.page/r/BottegaDemo/review".to_string(),
+            read_reviews_qr_url: "https://maps.google.com/?q=Bottega+del+Caffe+Firenze".to_string(),
+            poster_locale: "en".to_string(),
+            source_label: "Live".to_string(),
+            captured_at: "2026-01-01T00:00:00Z".to_string(),
+            has_live_reviews: true,
+            live_review_count: 3,
+            demo_review_count: 0,
+        };
+        let reviews = vec![
+            sample_review("Elena Vance", "2025-11-17T10:00:00Z"),
+            sample_review("Marcus Lindholm", "2025-10-29T10:00:00Z"),
+            sample_review("David Chen", "2025-12-03T10:00:00Z"),
+        ];
+
+        for template in ["classic_grid", "split_sidebar", "spotlight_hero"] {
+            for orientation in ["portrait", "landscape"] {
+                for (show_leave, show_read) in [
+                    (false, false),
+                    (true, false),
+                    (false, true),
+                    (true, true),
+                ] {
+                    let layout = SelectionLayout {
+                        template: template.to_string(),
+                        orientation: orientation.to_string(),
+                        show_qr_on_main: show_leave,
+                        show_read_qr_on_main: show_read,
+                        ..SelectionLayout::default()
+                    };
+                    let res = render_poster_and_qr_svgs(&profile, &reviews, &layout).unwrap();
+                    assert!(
+                        res.fit_report.fits_on_single_page,
+                        "Expected single-page fit for {template}/{orientation}/leave={show_leave}/read={show_read}"
+                    );
+
+                    let has_leave_hotspot = res
+                        .main_edit_hotspots
+                        .iter()
+                        .any(|h| h.kind == "qr_url" && h.width_pt > 20.0 && h.height_pt > 20.0);
+                    let has_read_hotspot = res
+                        .main_edit_hotspots
+                        .iter()
+                        .any(|h| h.kind == "read_qr_url" && h.width_pt > 20.0 && h.height_pt > 20.0);
+                    assert_eq!(
+                        has_leave_hotspot, show_leave,
+                        "leave QR hotspot mismatch for {template}/{orientation}/leave={show_leave}/read={show_read}"
+                    );
+                    assert_eq!(
+                        has_read_hotspot, show_read,
+                        "read QR hotspot mismatch for {template}/{orientation}/leave={show_leave}/read={show_read}"
+                    );
+
+                    // Verify non-overlapping hotspots when both QRs are shown
+                    if show_leave && show_read {
+                        let leave_h = res.main_edit_hotspots.iter().find(|h| h.kind == "qr_url").unwrap();
+                        let read_h = res.main_edit_hotspots.iter().find(|h| h.kind == "read_qr_url").unwrap();
+                        let horiz_overlap = leave_h.x_pt + leave_h.width_pt - 4.0 > read_h.x_pt
+                            && read_h.x_pt + read_h.width_pt - 4.0 > leave_h.x_pt;
+                        let vert_overlap = leave_h.y_pt + leave_h.height_pt - 4.0 > read_h.y_pt
+                            && read_h.y_pt + read_h.height_pt - 4.0 > leave_h.y_pt;
+                        assert!(
+                            !(horiz_overlap && vert_overlap),
+                            "Dual QR hotspots overlapped in {template}/{orientation}: leave={leave_h:?}, read={read_h:?}"
+                        );
+
+                        assert!(res.main_poster_svg.contains("Leave us a review"));
+                        assert!(res.main_poster_svg.contains("Read our reviews"));
+                        assert!(res.standalone_qr_svg.contains("Leave us a review"));
+                        assert!(res.standalone_qr_svg.contains("Read our reviews"));
+                        assert!(res.qr_card_edit_hotspots.iter().any(|h| h.kind == "qr_url"));
+                        assert!(res.qr_card_edit_hotspots.iter().any(|h| h.kind == "read_qr_url"));
+                    } else if show_read {
+                        assert!(!res.main_poster_svg.contains("Leave us a review"));
+                        assert!(res.main_poster_svg.contains("Read our reviews"));
+                        assert!(res.standalone_qr_svg.contains("Read our reviews"));
+                        assert!(res.qr_card_edit_hotspots.iter().any(|h| h.kind == "read_qr_url"));
+                    } else if show_leave {
+                        assert!(res.main_poster_svg.contains("Leave us a review"));
+                        assert!(!res.main_poster_svg.contains("Read our reviews"));
+                    } else {
+                        assert!(!res.main_poster_svg.contains("Leave us a review"));
+                        assert!(!res.main_poster_svg.contains("Read our reviews"));
+                        // Standalone QR card still falls back to Leave us a review when main poster hides both
+                        assert!(res.standalone_qr_svg.contains("Leave us a review"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn chinese_reviews_wrap_strictly_inside_card_and_export_pdf() {
+        let zh_body = "介紹當地洞穴居住的環境的博物館。最上層是廚房再下一層地窖裡面的儲水間，再下一層畜牧養殖家去的樓層。最後是釀酒的最深地窖。居住洞穴大部分都由上往下層挖鑿，環境裡面其實相當潮濕。";
+        let mut rev = sample_review("Je ming 振銘", "2025-01-26T10:00:00Z");
+        rev.original_text = zh_body.to_string();
+        rev.detected_lang = "zh".to_string();
+
+        let layout = SelectionLayout::default();
+        let card_w = 240.0f32;
+        let font_pt = 10.0f32;
+        let pad_x = (font_pt * 1.15).clamp(10.0, 20.0);
+        let inner_w = card_w - 2.0 * pad_x;
+
+        let prepared = prepare_review_card(&rev, card_w, font_pt, &layout, "it");
+        // Verbatim preservation: zero dropped or altered characters
+        assert_eq!(prepared.body_lines.concat(), zh_body);
+        assert!(
+            prepared.body_lines.len() >= 5,
+            "Expected unspaced Chinese paragraph to wrap onto >= 5 lines inside 240pt card, got {:?}",
+            prepared.body_lines
+        );
+        for line in &prepared.body_lines {
+            // Every fullwidth character occupies 1.0 * font_pt; ensure line never overflows inner_w
+            let real_cjk_w = (line.chars().count() as f32) * font_pt;
+            assert!(
+                real_cjk_w <= inner_w + 0.5,
+                "Chinese line overflowed inner_w ({inner_w}pt): {real_cjk_w}pt for '{line}'"
+            );
+            let first_ch = line.chars().next().unwrap();
+            assert!(
+                !is_cjk_no_line_start(first_ch),
+                "Line should not start with closing punctuation: '{line}'"
+            );
+        }
+
+        // Verify full poster SVG + vector PDF export with system CJK font fallback
+        let profile = StoreProfile {
+            platform: "google_maps".to_string(),
+            mode: "live".to_string(),
+            store_name: "Casa Grotta".to_string(),
+            store_subtitle: "Matera".to_string(),
+            store_subscript: String::new(),
+            overall_rating: 4.9,
+            total_review_count: 360,
+            review_qr_url: "https://g.page/r/example/review".to_string(),
+            read_reviews_qr_url: "https://maps.google.com/?q=Casa+Grotta".to_string(),
+            poster_locale: "it".to_string(),
+            source_label: "Live".to_string(),
+            captured_at: "2026-01-01T00:00:00Z".to_string(),
+            has_live_reviews: true,
+            live_review_count: 1,
+            demo_review_count: 0,
+        };
+        let rendered = render_poster_and_qr_svgs(&profile, &[rev], &layout).unwrap();
+        let pdf_bytes = crate::pdf_export::convert_svg_to_vector_pdf(&rendered.main_poster_svg).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn superscript_and_subscript_adapt_multiline_and_reclaim_space_when_empty() {
+        let base_profile = StoreProfile {
+            platform: "google_maps".to_string(),
+            mode: "live".to_string(),
+            store_name: "Casa Grotta del Casalnuovo".to_string(),
+            store_subtitle: String::new(),
+            store_subscript: String::new(),
+            overall_rating: 4.9,
+            total_review_count: 360,
+            review_qr_url: "https://g.page/r/example/review".to_string(),
+            read_reviews_qr_url: "https://maps.google.com/?q=Casa+Grotta".to_string(),
+            poster_locale: "it".to_string(),
+            source_label: "Live".to_string(),
+            captured_at: "2026-01-01T00:00:00Z".to_string(),
+            has_live_reviews: true,
+            live_review_count: 2,
+            demo_review_count: 0,
+        };
+        let mut rich_profile = base_profile.clone();
+        rich_profile.store_subtitle =
+            "Museo della Cultura Contadina · Sassi di Matera Patrimonio UNESCO".to_string();
+        rich_profile.store_subscript =
+            "Via Casalnuovo 34, Sasso Caveoso — Matera (MT)\nAperto tutti i giorni 9:30–19:30 · Visite guidate multilingua\nInfo & prenotazioni: www.casagrotta.example · Tel. +39 0835 000000"
+                .to_string();
+
+        let reviews = vec![
+            sample_review("Anna Musumeci", "2025-10-19T10:00:00Z"),
+            sample_review("Marco Bellini", "2025-11-12T10:00:00Z"),
+        ];
+
+        // 1. Verify measure_store_info_block places superscript beside pill & grows cleanly for multiline
+        let m_empty = measure_store_info_block(
+            &base_profile,
+            Platform::GoogleMaps,
+            320.0,
+            8.5,
+            9.0,
+            18.0,
+            9.0,
+            3,
+        );
+        let m_rich = measure_store_info_block(
+            &rich_profile,
+            Platform::GoogleMaps,
+            320.0,
+            8.5,
+            9.0,
+            18.0,
+            9.0,
+            3,
+        );
+        assert!(m_empty.sup_lines.is_empty());
+        assert!(m_empty.sub_lines.is_empty());
+        assert!(m_rich.sup_beside_pill, "Superscript must sit right of platform pill");
+        assert!(m_rich.sup_lines.len() >= 2, "Long superscript should wrap onto multiple lines beside pill");
+        assert!(m_rich.sub_lines.len() >= 2, "Multiline subscript should wrap/split onto >= 2 lines");
+        assert!(
+            m_rich.total_h > m_empty.total_h + 24.0,
+            "Empty superscript/subscript should reclaim >24pt: rich={} empty={}",
+            m_rich.total_h,
+            m_empty.total_h
+        );
+
+        // 2. Across Portrait & Landscape (with QR and without QR) and Split Sidebar, verify both render
+        //    cleanly and empty fields leave more available space for review cards than multiline fields
+        for (template, orientation, show_qr) in [
+            ("classic_grid", "portrait", true),
+            ("classic_grid", "landscape", true),
+            ("classic_grid", "portrait", false),
+            ("classic_grid", "landscape", false),
+            ("split_sidebar", "portrait", true),
+            ("split_sidebar", "landscape", true),
+        ] {
+            let layout = SelectionLayout {
+                template: template.to_string(),
+                orientation: orientation.to_string(),
+                show_qr_on_main: show_qr,
+                ..SelectionLayout::default()
+            };
+            let res_empty = render_poster_and_qr_svgs(&base_profile, &reviews, &layout).unwrap();
+            let res_rich = render_poster_and_qr_svgs(&rich_profile, &reviews, &layout).unwrap();
+
+            assert!(res_empty.fit_report.fits_on_single_page);
+            assert!(res_rich.fit_report.fits_on_single_page);
+            assert!(res_rich.main_poster_svg.contains("Museo della Cultura Contadina"));
+            assert!(res_rich.main_poster_svg.contains("Via Casalnuovo 34"));
+
+            if template == "split_sidebar" {
+                assert!(
+                    res_empty.cards_region.embedded_store_card_h_pt
+                        < res_rich.cards_region.embedded_store_card_h_pt - 20.0,
+                    "Sidebar store card should shrink when superscript/subscript are empty ({orientation})"
+                );
+            } else {
+                assert!(
+                    res_empty.fit_report.available_height_pt
+                        > res_rich.fit_report.available_height_pt + 15.0,
+                    "Top header should reclaim vertical space when superscript/subscript are empty in {template}/{orientation}/qr={show_qr}: empty={} rich={}",
+                    res_empty.fit_report.available_height_pt,
+                    res_rich.fit_report.available_height_pt
+                );
+            }
         }
     }
 }

@@ -222,6 +222,13 @@ pub async fn sync_tripadvisor_content_api(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let read_reviews_qr_url = details_json
+        .get("web_url")
+        .or_else(|| details_json.get("write_review"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     let store_subtitle = details_json
         .get("address_obj")
         .and_then(|a| a.get("city"))
@@ -287,6 +294,7 @@ pub async fn sync_tripadvisor_content_api(
         overall_rating,
         total_review_count: total_review_count.max(deduped.len() as i64),
         review_qr_url,
+        read_reviews_qr_url,
         source_label: format!("Tripadvisor Official Content API (Location #{})", loc_id),
         reviews: deduped,
     })
@@ -417,6 +425,7 @@ pub fn parse_tripadvisor_export_bytes(
         overall_rating: (avg * 100.0).round() / 100.0,
         total_review_count: count,
         review_qr_url: None,
+        read_reviews_qr_url: None,
         source_label: format!("Tripadvisor Archive Import ({})", file_name),
         reviews,
     })

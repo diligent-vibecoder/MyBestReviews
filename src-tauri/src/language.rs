@@ -139,16 +139,71 @@ pub fn normalize_lang_hint(hint: &str) -> Option<String> {
         "ar" | "ara" => Some("ar".to_string()),
         "sv" | "swe" => Some("sv".to_string()),
         "da" | "dan" => Some("da".to_string()),
+        "fi" | "fin" => Some("fi".to_string()),
+        "no" | "nob" | "nno" | "nor" | "nb" | "nn" => Some("no".to_string()),
+        "cs" | "ces" | "cze" => Some("cs".to_string()),
+        "hu" | "hun" => Some("hu".to_string()),
+        "ro" | "ron" | "rum" => Some("ro".to_string()),
+        "tr" | "tur" => Some("tr".to_string()),
+        "uk" | "ukr" => Some("uk".to_string()),
+        "he" | "heb" | "iw" => Some("he".to_string()),
+        "bg" | "bul" => Some("bg".to_string()),
+        "hr" | "hrv" => Some("hr".to_string()),
+        "sr" | "srp" => Some("sr".to_string()),
+        "sk" | "slk" | "slo" => Some("sk".to_string()),
+        "sl" | "slv" => Some("sl".to_string()),
+        "lt" | "lit" => Some("lt".to_string()),
+        "lv" | "lav" => Some("lv".to_string()),
+        "et" | "est" => Some("et".to_string()),
+        "ca" | "cat" => Some("ca".to_string()),
+        "vi" | "vie" => Some("vi".to_string()),
+        "th" | "tha" => Some("th".to_string()),
+        "id" | "ind" | "in" => Some("id".to_string()),
+        "hi" | "hin" => Some("hi".to_string()),
+        "fa" | "pes" | "per" | "fas" => Some("fa".to_string()),
         "und" => Some("und".to_string()),
         s if s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()) => Some(s.to_string()),
         _ => None,
     }
 }
 
+fn is_cjk_script_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF // Hiragana & Katakana
+        | 0x3400..=0x4DBF // CJK Extension A
+        | 0x4E00..=0x9FFF // CJK Unified Ideographs
+        | 0xAC00..=0xD7AF // Hangul Syllables
+    )
+}
+
+/// Returns `true` when a review has fewer than 5 words (accounting for unspaced CJK scripts).
+/// Reviews with `< 5` words are placed in the `"und"` (`"Short"`) category.
+pub fn is_short_review_text(original_text: &str) -> bool {
+    let trimmed = original_text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let cjk_count = trimmed.chars().filter(|&c| is_cjk_script_char(c)).count();
+    if cjk_count >= 8 {
+        return false;
+    }
+    let word_count = trimmed
+        .split_whitespace()
+        .filter(|w| w.chars().any(|c| c.is_alphanumeric()))
+        .count();
+    word_count < 5
+}
+
 /// Offline, zero-API-cost language detection on the pure original customer review text.
-/// Combines platform hint (when reliable), short-review lexical/diacritic scoring for 1-10 word
-/// storefront reviews, and `whatlang` trigram/script detection for longer reviews.
+/// Reviews with fewer than 5 words always go to `"und"` (`"Short"`).
+/// For 5+ word reviews, combines platform hint (when reliable), short-review lexical/diacritic
+/// scoring, and `whatlang` trigram/script detection.
 pub fn detect_review_language(original_text: &str, platform_hint: Option<&str>) -> String {
+    if is_short_review_text(original_text) {
+        return "und".to_string();
+    }
+
     if let Some(h) = platform_hint.and_then(normalize_lang_hint) {
         if h != "und" {
             return h;
@@ -174,32 +229,7 @@ pub fn detect_review_language(original_text: &str, platform_hint: Option<&str>) 
         return "und".to_string();
     }
 
-    // Universal 1-word exclamations that belong equally to multiple European languages
-    if tokens.len() == 1 {
-        match tokens[0].as_str() {
-            "top" | "super" | "ok" | "okay" | "wow" | "nice" if tokens[0] != "nice" => {
-                return "und".to_string();
-            }
-            "nice" | "great" | "amazing" | "awesome" | "delicious" | "excellent" => {
-                return "en".to_string();
-            }
-            "ottimo" | "eccellente" | "fantastico" | "buonissimo" | "consigliato" | "perfetto" | "grazie" => {
-                return "it".to_string();
-            }
-            "parfait" | "magnifique" | "délicieux" | "merci" | "formidable" => {
-                return "fr".to_string();
-            }
-            "lecker" | "wunderbar" | "ausgezeichnet" | "danke" | "empfehlenswert" => {
-                return "de".to_string();
-            }
-            "excelente" | "riquísimo" | "delicioso" | "gracias" | "genial" => {
-                return "es".to_string();
-            }
-            _ => {}
-        }
-    }
-
-    // Short-text storefront lexical booster (excels on 2-12 word reviews where trigram models hesitate)
+    // Short-text storefront lexical booster (excels on 5-12 word reviews where trigram models hesitate)
     let lex_winner = score_short_storefront_lexicon(&tokens, trimmed);
     if tokens.len() <= 10 {
         if let Some((lang, score)) = &lex_winner {
@@ -352,7 +382,51 @@ fn map_whatlang(lang: Lang) -> &'static str {
         Lang::Tur => "tr",
         Lang::Ukr => "uk",
         Lang::Heb => "he",
-        _ => "und",
+        Lang::Bul => "bg",
+        Lang::Bel => "be",
+        Lang::Slv => "sl",
+        Lang::Hrv => "hr",
+        Lang::Srp => "sr",
+        Lang::Mkd => "mk",
+        Lang::Lit => "lt",
+        Lang::Lav => "lv",
+        Lang::Est => "et",
+        Lang::Slk => "sk",
+        Lang::Cat => "ca",
+        Lang::Vie => "vi",
+        Lang::Tha => "th",
+        Lang::Ind => "id",
+        Lang::Hin => "hi",
+        Lang::Ben => "bn",
+        Lang::Urd => "ur",
+        Lang::Pes => "fa",
+        Lang::Kat => "ka",
+        Lang::Hye => "hy",
+        Lang::Aze => "az",
+        Lang::Uzb => "uz",
+        Lang::Afr => "af",
+        Lang::Tgl => "tl",
+        Lang::Tam => "ta",
+        Lang::Tel => "te",
+        Lang::Mar => "mr",
+        Lang::Guj => "gu",
+        Lang::Kan => "kn",
+        Lang::Mal => "ml",
+        Lang::Pan => "pa",
+        Lang::Ori => "or",
+        Lang::Mya => "my",
+        Lang::Nep => "ne",
+        Lang::Sin => "si",
+        Lang::Khm => "km",
+        Lang::Amh => "am",
+        Lang::Yid => "yi",
+        Lang::Epo => "eo",
+        Lang::Lat => "la",
+        Lang::Jav => "jv",
+        Lang::Tuk => "tk",
+        Lang::Aka => "ak",
+        Lang::Zul => "zu",
+        Lang::Sna => "sn",
     }
 }
 
@@ -371,9 +445,74 @@ pub fn language_display_name(code: &str) -> &'static str {
         "zh" => "中文",
         "ko" => "한국어",
         "ru" => "Русский",
+        "ar" => "العربية",
         "sv" => "Svenska",
         "da" => "Dansk",
-        "und" => "Short / Universal",
+        "fi" => "Suomi",
+        "no" | "nb" | "nn" => "Norsk",
+        "cs" => "Čeština",
+        "hu" => "Magyar",
+        "ro" => "Română",
+        "tr" => "Türkçe",
+        "uk" => "Українська",
+        "he" | "iw" => "עברית",
+        "bg" => "Български",
+        "be" => "Беларуская",
+        "sl" => "Slovenščina",
+        "hr" => "Hrvatski",
+        "sr" => "Српски",
+        "mk" => "Македонски",
+        "lt" => "Lietuvių",
+        "lv" => "Latviešu",
+        "et" => "Eesti",
+        "sk" => "Slovenčina",
+        "ca" => "Català",
+        "eu" => "Euskara",
+        "gl" => "Galego",
+        "sq" => "Shqip",
+        "bs" => "Bosanski",
+        "is" => "Íslenska",
+        "ga" => "Gaeilge",
+        "cy" => "Cymraeg",
+        "mt" => "Malti",
+        "vi" => "Tiếng Việt",
+        "th" => "ไทย",
+        "id" | "in" => "Indonesia",
+        "ms" => "Melayu",
+        "tl" | "fil" => "Tagalog",
+        "hi" => "हिन्दी",
+        "bn" => "বাংলা",
+        "ur" => "اردو",
+        "fa" => "فارسی",
+        "ka" => "ქართული",
+        "hy" => "Հայերեն",
+        "az" => "Azərbaycanca",
+        "uz" => "Oʻzbekcha",
+        "kk" => "Қазақша",
+        "af" => "Afrikaans",
+        "sw" => "Kiswahili",
+        "am" => "አማርኛ",
+        "ta" => "தமிழ்",
+        "te" => "తెలుగు",
+        "mr" => "मराठी",
+        "gu" => "ગુજરાતી",
+        "kn" => "ಕನ್ನಡ",
+        "ml" => "മലയാളം",
+        "pa" => "ਪੰਜਾਬੀ",
+        "or" => "ଓଡ଼ିଆ",
+        "my" => "မြန်မာ",
+        "ne" => "नेपाली",
+        "si" => "සිංහල",
+        "km" => "ខ្មែរ",
+        "yi" => "ייִדיש",
+        "eo" => "Esperanto",
+        "la" => "Latina",
+        "jv" => "Jawa",
+        "tk" => "Türkmençe",
+        "ak" => "Akan",
+        "zu" => "isiZulu",
+        "sn" => "chiShona",
+        "und" => "Short",
         _ => "Other",
     }
 }
