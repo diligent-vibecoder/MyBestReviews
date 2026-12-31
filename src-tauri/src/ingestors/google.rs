@@ -219,7 +219,7 @@ pub fn parse_google_takeout_bytes(bytes: &[u8], file_name: &str) -> Result<Parse
                 }
                 if let Some(uri) = json_val
                     .get("metadata")
-                    .and_then(|m| m.get("newReviewUri").or_else(|| m.get("mapsUri")))
+                    .and_then(|m| m.get("newReviewUri"))
                     .and_then(|v| v.as_str())
                 {
                     if !uri.trim().is_empty() {
@@ -228,7 +228,7 @@ pub fn parse_google_takeout_bytes(bytes: &[u8], file_name: &str) -> Result<Parse
                 }
                 if let Some(uri) = json_val
                     .get("metadata")
-                    .and_then(|m| m.get("mapsUri").or_else(|| m.get("newReviewUri")))
+                    .and_then(|m| m.get("mapsUri"))
                     .and_then(|v| v.as_str())
                 {
                     if !uri.trim().is_empty() {
@@ -387,12 +387,12 @@ pub async fn sync_google_business_with_token(
             .map(|s| s.to_string());
         store_qr_url = first_loc
             .get("metadata")
-            .and_then(|m| m.get("newReviewUri").or_else(|| m.get("mapsUri")))
+            .and_then(|m| m.get("newReviewUri"))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
         store_read_qr_url = first_loc
             .get("metadata")
-            .and_then(|m| m.get("mapsUri").or_else(|| m.get("newReviewUri")))
+            .and_then(|m| m.get("mapsUri"))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 

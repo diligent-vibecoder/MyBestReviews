@@ -289,8 +289,7 @@
           <div class="export-buttons">
             <button type="button" class="btn btn-primary" id="btn-export-poster-pdf" data-i18n="export.posterPdf">Export Page PDF</button>
             <button type="button" class="btn btn-secondary" id="btn-export-poster-svg" data-i18n="export.posterSvg">Export Page SVG</button>
-            <button type="button" class="btn btn-outline" id="btn-export-qr-pdf" title="Print the 'Add your review' QR card separately" data-i18n="export.qrPdf" data-i18n-title="export.qrPdfTitle">Export QR Card PDF</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-export-qr-svg" title="Export separate vector QR card as SVG" data-i18n="export.qrSvg" data-i18n-title="export.qrSvgTitle">QR SVG</button>
+            <button type="button" class="btn btn-outline" id="btn-open-export-qr" title="Choose QR card layout and export" data-i18n="export.qrCard" data-i18n-title="export.qrCardTitle">Export QR Card</button>
           </div>
         </div>
       </div>
@@ -554,6 +553,76 @@
           <button type="submit" class="btn btn-primary" data-i18n="editTitle.save">Save</button>
         </div>
       </form>
+    </div>
+  </dialog>
+
+  <!-- MODAL 2E: EXPORT QR CARD PICKER (READ / WRITE / BOTH + ORIENTATION) -->
+  <dialog id="dialog-export-qr" closedby="any" aria-labelledby="dialog-export-qr-title">
+    <div class="modal-shell wide-modal">
+      <div class="modal-header">
+        <div>
+          <h1 id="dialog-export-qr-title" data-i18n="exportQrModal.title">Export QR Card</h1>
+        </div>
+        <form method="dialog">
+          <button type="submit" class="icon-close-btn" aria-label="Close QR card export" data-i18n-aria-label="exportQrModal.closeAria">✕</button>
+        </form>
+      </div>
+
+      <div class="modal-body qr-export-modal-body">
+        <div class="qr-export-controls-bar">
+          <div class="qr-shape-control">
+            <label class="filter-label inline-lbl" for="select-qr-card-shape" data-i18n="exportQrModal.shapeLabel">Format</label>
+            <select id="select-qr-card-shape" class="control-select compact-select">
+              <option value="portrait" data-i18n="exportQrModal.shapePortrait">Portrait</option>
+              <option value="landscape" data-i18n="exportQrModal.shapeLandscape">Landscape</option>
+              <option value="square" data-i18n="exportQrModal.shapeSquare">Square</option>
+            </select>
+          </div>
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-qr-modal-edit-links" data-i18n="exportQrModal.editLinks">Edit QR Links</button>
+        </div>
+
+        <fieldset class="qr-options-fieldset">
+          <legend class="sr-only" data-i18n="exportQrModal.legend">Choose QR card type</legend>
+          <div class="qr-options-grid" id="qr-options-grid">
+            <label class="qr-option-card">
+              <input type="radio" name="qr-card-mode" value="read" class="qr-option-radio" />
+              <div class="qr-option-preview-box" id="qr-modal-preview-read"></div>
+              <div class="qr-option-footer">
+                <span class="qr-radio-indicator" aria-hidden="true"></span>
+                <span class="qr-option-title" data-i18n="exportQrModal.modeRead">Read Reviews</span>
+              </div>
+            </label>
+
+            <label class="qr-option-card">
+              <input type="radio" name="qr-card-mode" value="leave" class="qr-option-radio" checked />
+              <div class="qr-option-preview-box" id="qr-modal-preview-leave"></div>
+              <div class="qr-option-footer">
+                <span class="qr-radio-indicator" aria-hidden="true"></span>
+                <span class="qr-option-title" data-i18n="exportQrModal.modeLeave">Write a Review</span>
+              </div>
+            </label>
+
+            <label class="qr-option-card">
+              <input type="radio" name="qr-card-mode" value="both" class="qr-option-radio" />
+              <div class="qr-option-preview-box" id="qr-modal-preview-both"></div>
+              <div class="qr-option-footer">
+                <span class="qr-radio-indicator" aria-hidden="true"></span>
+                <span class="qr-option-title" data-i18n="exportQrModal.modeBoth">Both QR Codes</span>
+              </div>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="qr-export-modal-footer">
+          <button type="button" class="btn btn-ghost btn-xs qr-svg-only-btn" id="btn-qr-modal-export-svg" title="Export selected QR card as SVG only" data-i18n="exportQrModal.svgOnly" data-i18n-title="exportQrModal.svgOnlyTitle">QR SVG only</button>
+          <div class="qr-export-footer-right">
+            <form method="dialog">
+              <button type="submit" class="btn btn-ghost" data-i18n="store.cancel">Cancel</button>
+            </form>
+            <button type="button" class="btn btn-primary" id="btn-qr-modal-export-pdf" data-i18n="exportQrModal.savePdf">Save as PDF</button>
+          </div>
+        </div>
+      </div>
     </div>
   </dialog>
 

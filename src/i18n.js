@@ -152,10 +152,26 @@
       "fit.overflowGeneric": "Page overflow — switch to Auto-Fit or remove 1 review",
       "export.posterPdf": "Export Page PDF",
       "export.posterSvg": "Export Page SVG",
+      "export.qrCard": "Export QR Card",
+      "export.qrCardTitle": "Choose QR card layout (Read, Write, or Both) and export",
       "export.qrPdf": "Export QR Card PDF",
       "export.qrPdfTitle": "Print the 'Add your review' QR card separately",
       "export.qrSvg": "QR SVG",
       "export.qrSvgTitle": "Export separate vector QR card as SVG",
+      "exportQrModal.title": "Export QR Card",
+      "exportQrModal.closeAria": "Close QR card export",
+      "exportQrModal.shapeLabel": "Format",
+      "exportQrModal.shapePortrait": "Portrait",
+      "exportQrModal.shapeLandscape": "Landscape",
+      "exportQrModal.shapeSquare": "Square",
+      "exportQrModal.editLinks": "Edit QR Links",
+      "exportQrModal.legend": "Choose QR card type",
+      "exportQrModal.modeRead": "Read Reviews",
+      "exportQrModal.modeLeave": "Write a Review",
+      "exportQrModal.modeBoth": "Both QR Codes",
+      "exportQrModal.svgOnly": "QR SVG only",
+      "exportQrModal.svgOnlyTitle": "Export selected QR card as SVG only",
+      "exportQrModal.savePdf": "Save as PDF",
       "export.confirmOverflow":
         "Warning: The selected reviews currently overflow the bottom of 1 page at this manual font size.\n\nClick Cancel to switch to Auto-Fit or uncheck a review, or OK to export anyway.",
       "export.saved": "Saved {file} to {path}",
@@ -499,10 +515,26 @@
       "fit.overflowGeneric": "Contenuto oltre 1 pagina — attiva «Adatta a 1 pagina» o rimuovi una recensione",
       "export.posterPdf": "Esporta PDF pagina",
       "export.posterSvg": "Esporta SVG pagina",
+      "export.qrCard": "Esporta scheda QR",
+      "export.qrCardTitle": "Scegli il formato della scheda QR (Leggi, Scrivi o Entrambi) ed esporta",
       "export.qrPdf": "Esporta PDF scheda QR",
       "export.qrPdfTitle": "Stampa separatamente la scheda QR \"Lascia una recensione\"",
       "export.qrSvg": "QR SVG",
       "export.qrSvgTitle": "Esporta la scheda QR vettoriale separata come SVG",
+      "exportQrModal.title": "Esporta scheda QR",
+      "exportQrModal.closeAria": "Chiudi esportazione scheda QR",
+      "exportQrModal.shapeLabel": "Formato",
+      "exportQrModal.shapePortrait": "Verticale",
+      "exportQrModal.shapeLandscape": "Orizzontale",
+      "exportQrModal.shapeSquare": "Quadrato",
+      "exportQrModal.editLinks": "Modifica link QR",
+      "exportQrModal.legend": "Scegli il tipo di scheda QR",
+      "exportQrModal.modeRead": "Leggi recensioni",
+      "exportQrModal.modeLeave": "Scrivi recensione",
+      "exportQrModal.modeBoth": "Entrambi i QR",
+      "exportQrModal.svgOnly": "Solo QR SVG",
+      "exportQrModal.svgOnlyTitle": "Esporta la scheda QR selezionata solo come SVG",
+      "exportQrModal.savePdf": "Salva come PDF",
       "export.confirmOverflow":
         "Attenzione: con questa dimensione manuale del carattere, le recensioni selezionate superano il fondo di 1 pagina.\n\nClicca Annulla per attivare «Adatta a 1 pagina» o rimuovere una recensione, oppure OK per esportare comunque.",
       "export.saved": "Salvato {file} in {path}",
@@ -722,8 +754,22 @@
   let currentLang = detectInitialLang();
   const listeners = new Set();
 
+  const DATE_FORMATTERS = {
+    en: new Intl.DateTimeFormat("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }),
+    it: new Intl.DateTimeFormat("it-IT", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }),
+  };
+  const formattedDateCache = new Map();
+
   function interpolate(template, vars) {
-    if (!vars) return template;
+    if (!vars || template.indexOf("{") === -1) return template;
     return template.replace(/\{(\w+)\}/g, (match, name) =>
       Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null
         ? String(vars[name])
@@ -793,13 +839,20 @@
 
   function formatDate(iso, fallback) {
     if (iso && iso.length >= 10) {
+      const cacheKey = `${currentLang}|${iso}`;
+      const cached = formattedDateCache.get(cacheKey);
+      if (cached !== undefined) {
+        return cached;
+      }
       const d = new Date(iso);
       if (!Number.isNaN(d.getTime())) {
-        return d.toLocaleDateString(currentLang === "it" ? "it-IT" : "en-GB", {
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-        });
+        const formatter = DATE_FORMATTERS[currentLang] || DATE_FORMATTERS.en;
+        const out = formatter.format(d);
+        if (formattedDateCache.size > 8192) {
+          formattedDateCache.clear();
+        }
+        formattedDateCache.set(cacheKey, out);
+        return out;
       }
     }
     return fallback || iso || "";

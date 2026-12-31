@@ -511,6 +511,15 @@ pub fn filter_and_rank_reviews(
         None
     };
 
+    let normalized_langs: Vec<String> = filters
+        .languages
+        .iter()
+        .map(|l| l.trim().to_ascii_lowercase())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let has_lang_filter = !normalized_langs.is_empty();
+    let has_date_filter = cutoff_after.is_some() || cutoff_before.is_some();
+
     let mut out: Vec<ReviewWithScore> = items
         .into_iter()
         .filter(|item| {
@@ -521,15 +530,14 @@ pub fn filter_and_rank_reviews(
             if r.rating + 1e-6 < filters.min_rating {
                 return false;
             }
-            if !filters.languages.is_empty()
-                && !filters
-                    .languages
+            if has_lang_filter
+                && !normalized_langs
                     .iter()
                     .any(|l| l.eq_ignore_ascii_case(&r.detected_lang))
             {
                 return false;
             }
-            if cutoff_after.is_some() || cutoff_before.is_some() {
+            if has_date_filter {
                 if let Some(dt) = parse_review_date_utc(&r.published_at) {
                     if let Some(after) = cutoff_after {
                         if dt < after {

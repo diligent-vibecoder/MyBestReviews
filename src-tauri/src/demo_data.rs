@@ -37,6 +37,18 @@ pub fn default_demo_store_info(
     }
 }
 
+/// Returns true if `raw` is one of the built-in sample/demo QR links or legacy dummy URLs.
+pub fn is_demo_qr_url(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    lower.contains("bottegacaffegelatodemo")
+        || lower.contains("bottega+del+caffe+gelato+demo")
+        || lower.contains("osteria_belvedere_demo")
+        || lower.contains("mybestreviews.local")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn seed(
     prefix: &str,

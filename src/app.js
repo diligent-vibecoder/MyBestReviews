@@ -16,22 +16,76 @@
 
   const UI_SCALE_STORAGE_KEY = "mbr_ui_scale";
   const ALLOWED_UI_SCALES = [0.75, 0.85, 1, 1.15, 1.3];
+  const CANDIDATE_BATCH_SIZE = 60;
+
+  const CLIENT_LANG_NAMES = {
+    en: "English",
+    it: "Italiano",
+    fr: "Français",
+    de: "Deutsch",
+    es: "Español",
+    pt: "Português",
+    nl: "Nederlands",
+    pl: "Polski",
+    el: "Ελληνικά",
+    ja: "日本語",
+    zh: "中文",
+    ko: "한국어",
+    ru: "Русский",
+    ar: "العربية",
+    sv: "Svenska",
+    da: "Dansk",
+    fi: "Suomi",
+    no: "Norsk",
+    cs: "Čeština",
+    hu: "Magyar",
+    ro: "Română",
+    tr: "Türkçe",
+    uk: "Українська",
+    he: "עברית",
+    bg: "Български",
+    lt: "Lietuvių",
+    lv: "Latviešu",
+    et: "Eesti",
+    id: "Indonesia",
+    th: "ไทย",
+    und: "Short",
+  };
 
   const state = {
     platform: localStorage.getItem("mbr_active_platform") === "tripadvisor" ? "tripadvisor" : "google_maps",
     activeTabIdByPlatform: {},
     previewMode: "main_poster", // "main_poster" | "qr_card"
     workspace: null,
+    allReviews: [],
+    allReviewsSummary: [],
     toastTimer: null,
     testerMode: "custom", // "custom" | "review"
     lastTesterResult: null,
     expandedReviewIds: new Set(),
     reviewById: new Map(),
+    candidateCardCache: new Map(),
+    candidateCacheKey: "",
+    candidateEntries: [],
+    candidateRenderCursor: 0,
+    currentSelectedOrderMap: new Map(),
+    currentShowAiBadges: false,
+    lastPillsSignature: "",
+    lastMountedPreviewKey: "",
+    filterPersistTimer: null,
+    pendingPersistPayload: null,
+    tabMutationSeq: 0,
+    truncationRafId: 0,
+    truncationDirtySelected: false,
+    truncationDirtyCandidate: false,
+    leftPaneWidth: 0,
     sheetScale: 1,
     uiScale: 1,
     uiScaleBeforeModal: null,
     expandZoom: "fit", // "fit" | number multiplier (0.5 .. 2.5)
     lastExportDir: null,
+    qrExportMode: "leave", // "read" | "leave" | "both"
+    qrExportShape: "portrait", // "portrait" | "landscape" | "square"
   };
 
   function normalizeUiScale(raw) {
@@ -77,9 +131,9 @@
     });
   }
 
-  let flagClipSeq = 1;
+  const flagPrototypeCache = new Map();
 
-  function buildFlagSvgInnerMarkup(code, clipId) {
+  function buildFlagSvgInnerMarkup(code) {
     let art = "";
     switch (code) {
       case "en":
@@ -279,21 +333,23 @@
       }
     }
     return (
-      `<clipPath id="${clipId}"><rect x="0" y="0" width="18" height="12" rx="2"/></clipPath>` +
-      `<g clip-path="url(#${clipId})">${art}</g>` +
+      art +
       '<rect x="0.35" y="0.35" width="17.3" height="11.3" rx="1.8" fill="none" stroke="#94A3B8" stroke-width="0.75"/>'
     );
   }
 
   function createLanguageFlagEl(langCode) {
     const code = String(langCode || "und").trim().toLowerCase() || "und";
-    const clipId = `ui_flg_${flagClipSeq++}`;
-    const span = document.createElement("span");
-    span.className = "lang-flag-wrap";
-    span.dataset.lang = code;
-    span.setAttribute("aria-hidden", "true");
-    span.innerHTML = `<svg class="lang-flag-svg" viewBox="0 0 18 12" width="15" height="10" focusable="false">${buildFlagSvgInnerMarkup(code, clipId)}</svg>`;
-    return span;
+    let proto = flagPrototypeCache.get(code);
+    if (!proto) {
+      proto = document.createElement("span");
+      proto.className = "lang-flag-wrap";
+      proto.dataset.lang = code;
+      proto.setAttribute("aria-hidden", "true");
+      proto.innerHTML = `<svg class="lang-flag-svg" viewBox="0 0 18 12" width="15" height="10" focusable="false">${buildFlagSvgInnerMarkup(code)}</svg>`;
+      flagPrototypeCache.set(code, proto);
+    }
+    return proto.cloneNode(true);
   }
 
   // Fallback for browsers without native <dialog closedby="any"> support
@@ -370,7 +426,276 @@
     document.getElementById("wrap-google-trans").hidden = platform !== "google_maps";
   }
 
+  async function flushPendingFilterPersist() {
+    if (state.filterPersistTimer) {
+      clearTimeout(state.filterPersistTimer);
+      state.filterPersistTimer = null;
+    }
+    const pending = state.pendingPersistPayload;
+    if (!pending) return;
+    state.pendingPersistPayload = null;
+    try {
+      await apiCall("PUT", "/api/tabs", {
+        id: pending.tabId,
+        filters: pending.filters,
+        persist_only: true,
+      });
+    } catch (_err) {
+      // Non-fatal background filter persistence
+    }
+  }
+
+  function scheduleFilterPersist(tabId, filters) {
+    state.pendingPersistPayload = { tabId, filters };
+    // Keep matching tab snapshot in workspace.tabs in sync as well
+    if (state.workspace && Array.isArray(state.workspace.tabs)) {
+      const matchTab = state.workspace.tabs.find((tb) => tb.id === tabId);
+      if (matchTab) {
+        matchTab.filters = filters;
+      }
+    }
+    if (state.filterPersistTimer) {
+      clearTimeout(state.filterPersistTimer);
+    }
+    state.filterPersistTimer = setTimeout(() => {
+      state.filterPersistTimer = null;
+      flushPendingFilterPersist();
+    }, 90);
+  }
+
+  function parseReviewDateMs(isoOrDate) {
+    if (!isoOrDate) return null;
+    const raw = String(isoOrDate).trim();
+    if (!raw) return null;
+    const fullTs = Date.parse(raw);
+    if (!Number.isNaN(fullTs)) return fullTs;
+    if (raw.length >= 10) {
+      const ymd = Date.parse(`${raw.slice(0, 10)}T12:00:00Z`);
+      if (!Number.isNaN(ymd)) return ymd;
+    }
+    return null;
+  }
+
+  function getCachedReviewDateMs(rev) {
+    if (rev._parsedTsMs !== undefined) return rev._parsedTsMs;
+    const ts = parseReviewDateMs(rev.published_at);
+    rev._parsedTsMs = ts;
+    return ts;
+  }
+
+  function computeCompositeScoreClient(rev, jev, rankingPreset, specialtyPrompt) {
+    if (!jev) return null;
+    const ratingFactor = Math.min(1, Math.max(0, ((Number(rev.rating) || 5) - 1) / 4));
+    const wc = Number(rev.word_count) || 0;
+
+    let base;
+    if (rankingPreset === "short_punchy") {
+      let lengthBonus;
+      if (wc >= 10 && wc <= 42) {
+        lengthBonus = 1.0;
+      } else if (wc < 10) {
+        lengthBonus = Math.min(1.0, Math.max(0.25, wc / 10));
+      } else {
+        lengthBonus = Math.min(1.0, Math.max(0.45, 1.0 - (wc - 42) / 110));
+      }
+      base =
+        (0.4 * jev.clarity_score + 0.3 * jev.specificity_score + 0.3 * jev.warmth_score) *
+        (0.72 + 0.28 * lengthBonus);
+    } else if (rankingPreset === "detailed_stories") {
+      const depthBonus = wc >= 28 ? 1.0 : Math.min(1.0, Math.max(0.3, wc / 28));
+      base =
+        (0.28 * jev.clarity_score + 0.47 * jev.specificity_score + 0.25 * jev.warmth_score) *
+        (0.72 + 0.28 * depthBonus);
+    } else {
+      base = 0.35 * jev.clarity_score + 0.4 * jev.specificity_score + 0.25 * jev.warmth_score;
+    }
+
+    base = 0.88 * base + 0.12 * ratingFactor;
+
+    const cleanSpec = String(specialtyPrompt || "").trim();
+    if (
+      cleanSpec &&
+      jev.specialty_prompt === cleanSpec &&
+      typeof jev.specialty_score === "number"
+    ) {
+      base = 0.78 * base + 0.22 * jev.specialty_score;
+    }
+
+    return Math.round(base * 1000) / 10;
+  }
+
+  function filterAndRankReviewsClient(items, filters) {
+    const nowMs = Date.now();
+    const DAY_MS = 86400000;
+    const datePreset = filters.date_preset || "all";
+    let cutoffAfter = null;
+    let cutoffBefore = null;
+
+    if (datePreset === "30d") {
+      cutoffAfter = nowMs - 30 * DAY_MS;
+    } else if (datePreset === "6m") {
+      cutoffAfter = nowMs - 183 * DAY_MS;
+    } else if (datePreset === "12m") {
+      cutoffAfter = nowMs - 365 * DAY_MS;
+    } else if (datePreset === "custom") {
+      cutoffAfter = parseReviewDateMs(filters.date_from);
+      const beforeBase = parseReviewDateMs(filters.date_to);
+      cutoffBefore = beforeBase !== null ? beforeBase + DAY_MS : null;
+    }
+
+    const hideEmpty = filters.hide_empty_text !== false;
+    const minRating = Number(filters.min_rating ?? 4);
+    const activeLangs = Array.isArray(filters.languages) ? filters.languages : [];
+    const langSet =
+      activeLangs.length > 0
+        ? new Set(activeLangs.map((l) => String(l || "").trim().toLowerCase()).filter(Boolean))
+        : null;
+    const hasDateFilter = cutoffAfter !== null || cutoffBefore !== null;
+    const preset = filters.ranking_preset || "most_recent";
+    const specPrompt = filters.specialty_prompt || "";
+
+    const out = [];
+    for (let i = 0; i < items.length; i++) {
+      const src = items[i];
+      if (hideEmpty && !(src.original_text || "").trim()) {
+        continue;
+      }
+      if (src.rating + 1e-6 < minRating) {
+        continue;
+      }
+      if (langSet && !langSet.has(String(src.detected_lang || "und").toLowerCase())) {
+        continue;
+      }
+      if (hasDateFilter) {
+        const ts = getCachedReviewDateMs(src);
+        if (ts !== null) {
+          if (cutoffAfter !== null && ts < cutoffAfter) continue;
+          if (cutoffBefore !== null && ts > cutoffBefore) continue;
+        }
+      }
+      src.composite_score = computeCompositeScoreClient(src, src.jev, preset, specPrompt);
+      out.push(src);
+    }
+
+    if (preset === "most_recent") {
+      out.sort((a, b) => {
+        const ap = a.published_at || "";
+        const bp = b.published_at || "";
+        if (bp !== ap) return bp > ap ? 1 : -1;
+        return b.id - a.id;
+      });
+    } else if (preset === "highest_rated") {
+      out.sort((a, b) => {
+        if (b.rating !== a.rating) return b.rating - a.rating;
+        const ap = a.published_at || "";
+        const bp = b.published_at || "";
+        if (bp !== ap) return bp > ap ? 1 : -1;
+        return b.id - a.id;
+      });
+    } else {
+      out.sort((a, b) => {
+        const sa = typeof a.composite_score === "number" ? a.composite_score : -1;
+        const sb = typeof b.composite_score === "number" ? b.composite_score : -1;
+        if (sb !== sa) return sb - sa;
+        if (b.rating !== a.rating) return b.rating - a.rating;
+        const ap = a.published_at || "";
+        const bp = b.published_at || "";
+        if (bp !== ap) return bp > ap ? 1 : -1;
+        return 0;
+      });
+    }
+
+    const totalsByLang = new Map();
+    for (let i = 0; i < out.length; i++) {
+      const code = out[i].detected_lang || "und";
+      totalsByLang.set(code, (totalsByLang.get(code) || 0) + 1);
+    }
+    const seenByLang = new Map();
+    for (let i = 0; i < out.length; i++) {
+      const item = out[i];
+      const code = item.detected_lang || "und";
+      const rank = (seenByLang.get(code) || 0) + 1;
+      seenByLang.set(code, rank);
+      item.lang_rank = rank;
+      item.lang_total = totalsByLang.get(code) || 1;
+    }
+
+    return out;
+  }
+
+  function recomputeLanguageCountsClient(items, existingCounts) {
+    const knownNames = new Map();
+    for (const lc of existingCounts || []) {
+      if (lc && lc.code && lc.name) knownNames.set(lc.code, lc.name);
+    }
+    const tally = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const r = items[i];
+      if ((r.original_text || "").trim()) {
+        const code = r.detected_lang || "und";
+        tally.set(code, (tally.get(code) || 0) + 1);
+      }
+    }
+    const counts = [];
+    for (const [code, count] of tally.entries()) {
+      counts.push({
+        code,
+        name: knownNames.get(code) || CLIENT_LANG_NAMES[code] || "Other",
+        count,
+      });
+    }
+    counts.sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+    return counts;
+  }
+
+  function applyFiltersLocally(nextFilters, persist = true) {
+    if (!state.workspace || !state.workspace.active_tab) return;
+    const prevPreset = state.workspace.active_tab.filters.ranking_preset || "most_recent";
+    const nextPreset = nextFilters.ranking_preset || "most_recent";
+    const prevSpec = state.workspace.active_tab.filters.specialty_prompt || "";
+    const nextSpec = nextFilters.specialty_prompt || "";
+
+    state.workspace.active_tab.filters = nextFilters;
+    renderFilterControls(state.workspace.active_tab, state.workspace.language_counts);
+
+    if (state.allReviews.length > 0) {
+      const ranked = filterAndRankReviewsClient(state.allReviews, nextFilters);
+      state.workspace.ranked_reviews = ranked;
+
+      // Update composite scores on selected reviews only if AI preset or specialty changed
+      const aiVisibilityChanged =
+        isAiRankingPreset(prevPreset) !== isAiRankingPreset(nextPreset) ||
+        (isAiRankingPreset(nextPreset) && (prevPreset !== nextPreset || prevSpec !== nextSpec));
+
+      if (aiVisibilityChanged) {
+        for (const sel of state.workspace.selected_reviews || []) {
+          const r = sel.review || sel;
+          sel.composite_score = computeCompositeScoreClient(r, sel.jev, nextPreset, nextSpec);
+        }
+        renderSelectedReviewsList(
+          state.workspace.selected_reviews,
+          state.workspace.active_tab
+        );
+      }
+
+      renderCandidateReviewsList(
+        ranked,
+        state.workspace.active_tab,
+        state.workspace.profile
+      );
+
+      if (persist) {
+        scheduleFilterPersist(state.workspace.active_tab.id, nextFilters);
+      }
+    } else if (persist) {
+      updateActiveTab({ filters: nextFilters });
+    }
+  }
+
   async function loadWorkspace(platformOverride, tabIdOverride) {
+    await flushPendingFilterPersist();
+    const reqSeq = ++state.tabMutationSeq;
+    const isSamePlatform = !platformOverride || platformOverride === state.platform;
     if (platformOverride) {
       state.platform = platformOverride;
       localStorage.setItem("mbr_active_platform", state.platform);
@@ -383,9 +708,13 @@
     if (rememberedTab) {
       url += `&tab_id=${encodeURIComponent(rememberedTab)}`;
     }
+    if (isSamePlatform && tabIdOverride !== undefined && state.allReviews.length > 0) {
+      url += "&skip_all_reviews=1";
+    }
 
     try {
       const ws = await apiCall("GET", url);
+      if (reqSeq !== state.tabMutationSeq) return;
       applyWorkspacePayload(ws);
     } catch (err) {
       showToast(t("toast.loadWorkspaceError", { err }));
@@ -393,12 +722,39 @@
   }
 
   function applyWorkspacePayload(ws) {
+    if (Array.isArray(ws.all_reviews)) {
+      state.allReviews = ws.all_reviews.map((item) => {
+        const flat = item.review ? { ...item.review, ...item } : item;
+        return flat;
+      });
+      state.allReviewsSummary = Array.isArray(ws.all_reviews_summary)
+        ? ws.all_reviews_summary
+        : state.allReviews;
+      // Full dataset refreshed (store switch, import, Jev scoring, etc.) -> reset card DOM cache
+      state.candidateCardCache.clear();
+      state.candidateCacheKey = "";
+    } else {
+      ws.all_reviews = state.allReviews;
+      ws.all_reviews_summary = state.allReviewsSummary;
+    }
+
+    const nextCacheKey = `${state.platform}|${ws.profile?.mode || "demo"}|${getLang()}`;
+    if (state.candidateCacheKey !== nextCacheKey) {
+      state.candidateCardCache.clear();
+      state.candidateCacheKey = nextCacheKey;
+    }
+
     state.workspace = ws;
     if (ws.active_tab && ws.active_tab.id) {
       state.activeTabIdByPlatform[state.platform] = ws.active_tab.id;
     }
 
     state.reviewById.clear();
+    for (const item of state.allReviews) {
+      if (item && typeof item.id === "number") {
+        state.reviewById.set(item.id, item);
+      }
+    }
     for (const item of ws.selected_reviews || []) {
       const r = item.review || item;
       if (r && typeof r.id === "number") state.reviewById.set(r.id, r);
@@ -471,9 +827,11 @@
       const nextName = input.value.trim();
       if (save && nextName && nextName !== tab.name) {
         try {
+          await flushPendingFilterPersist();
           const ws = await apiCall("PUT", "/api/tabs", {
             id: tab.id,
             name: nextName,
+            skip_all_reviews: state.allReviews.length > 0,
           });
           applyWorkspacePayload(ws);
           return;
@@ -511,6 +869,7 @@
     }
 
     try {
+      await flushPendingFilterPersist();
       const ws = await apiCall("POST", "/api/tabs", {
         platform: state.platform,
         name: chosenName,
@@ -620,51 +979,77 @@
   function renderFilterControls(activeTab, languageCounts) {
     const f = activeTab.filters;
     const pillsRow = document.getElementById("lang-pills-row");
-    pillsRow.replaceChildren();
+    const activeSet = new Set(Array.isArray(f.languages) ? f.languages : []);
+    const allSelected = activeSet.size === 0;
 
-    const totalCount = languageCounts.reduce((acc, item) => acc + item.count, 0);
-    const allSelected = !f.languages || f.languages.length === 0;
-
-    const allBtn = document.createElement("button");
-    allBtn.type = "button";
-    allBtn.className = "lang-pill";
-    allBtn.setAttribute("aria-pressed", allSelected ? "true" : "false");
-    allBtn.textContent = t("filters.allMixed", { count: totalCount });
-    allBtn.addEventListener("click", () => {
-      updateActiveTab({ filters: { ...f, languages: [] } });
-    });
-    pillsRow.appendChild(allBtn);
-
-    for (const lc of languageCounts) {
-      const active = (f.languages || []).includes(lc.code);
-      const pill = document.createElement("button");
-      pill.type = "button";
-      pill.className = "lang-pill";
-      pill.setAttribute("aria-pressed", active ? "true" : "false");
-      if (lc.code) {
-        pill.appendChild(createLanguageFlagEl(lc.code));
+    const pillsSig = `${getLang()}|${languageCounts.map((lc) => `${lc.code}:${lc.count}`).join(",")}`;
+    if (
+      state.lastPillsSignature === pillsSig &&
+      pillsRow.childElementCount === languageCounts.length + 1
+    ) {
+      // Update pressed states in-place (zero DOM destruction, preserves focus & rapid click responsiveness)
+      for (const btn of pillsRow.children) {
+        const code = btn.dataset.langCode || "";
+        const isPressed = code === "" ? allSelected : activeSet.has(code);
+        btn.setAttribute("aria-pressed", isPressed ? "true" : "false");
       }
-      const txtSpan = document.createElement("span");
-      txtSpan.textContent = `${formatLangName(lc.code, lc.name)} (${lc.count})`;
-      pill.appendChild(txtSpan);
-      pill.addEventListener("click", () => {
-        const current = Array.isArray(f.languages) ? f.languages : [];
-        const nextLangs = active
-          ? current.filter((c) => c !== lc.code)
-          : [...current, lc.code];
-        updateActiveTab({ filters: { ...f, languages: nextLangs } });
-      });
-      pillsRow.appendChild(pill);
+    } else {
+      state.lastPillsSignature = pillsSig;
+      const frag = document.createDocumentFragment();
+      const totalCount = languageCounts.reduce((acc, item) => acc + item.count, 0);
+
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = "lang-pill";
+      allBtn.dataset.langCode = "";
+      allBtn.setAttribute("aria-pressed", allSelected ? "true" : "false");
+      allBtn.textContent = t("filters.allMixed", { count: totalCount });
+      frag.appendChild(allBtn);
+
+      for (const lc of languageCounts) {
+        const active = activeSet.has(lc.code);
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "lang-pill";
+        pill.dataset.langCode = lc.code;
+        pill.setAttribute("aria-pressed", active ? "true" : "false");
+        if (lc.code) {
+          pill.appendChild(createLanguageFlagEl(lc.code));
+        }
+        const txtSpan = document.createElement("span");
+        txtSpan.textContent = `${formatLangName(lc.code, lc.name)} (${lc.count})`;
+        pill.appendChild(txtSpan);
+        frag.appendChild(pill);
+      }
+      pillsRow.replaceChildren(frag);
     }
 
-    document.getElementById("select-min-rating").value = String(Math.floor(f.min_rating || 4));
-    document.getElementById("select-date-preset").value = f.date_preset || "all";
-    document.getElementById("custom-dates-row").hidden = f.date_preset !== "custom";
-    document.getElementById("input-date-from").value = f.date_from || "";
-    document.getElementById("input-date-to").value = f.date_to || "";
+    const minSelect = document.getElementById("select-min-rating");
+    const minVal = String(Math.floor(f.min_rating || 4));
+    if (minSelect.value !== minVal) minSelect.value = minVal;
+
+    const dateSelect = document.getElementById("select-date-preset");
+    const dateVal = f.date_preset || "all";
+    if (dateSelect.value !== dateVal) dateSelect.value = dateVal;
+    document.getElementById("custom-dates-row").hidden = dateVal !== "custom";
+
+    const fromInput = document.getElementById("input-date-from");
+    const fromVal = f.date_from || "";
+    if (fromInput.value !== fromVal) fromInput.value = fromVal;
+
+    const toInput = document.getElementById("input-date-to");
+    const toVal = f.date_to || "";
+    if (toInput.value !== toVal) toInput.value = toVal;
+
     const activePreset = f.ranking_preset || "most_recent";
-    document.getElementById("select-ranking-preset").value = activePreset;
-    document.getElementById("input-specialty-prompt").value = f.specialty_prompt || "";
+    const presetSelect = document.getElementById("select-ranking-preset");
+    if (presetSelect.value !== activePreset) presetSelect.value = activePreset;
+
+    const specInput = document.getElementById("input-specialty-prompt");
+    const specVal = f.specialty_prompt || "";
+    if (document.activeElement !== specInput && specInput.value !== specVal) {
+      specInput.value = specVal;
+    }
 
     updateRunJevButtonLabel(f, languageCounts);
     if (isAiRankingPreset(activePreset)) {
@@ -709,6 +1094,8 @@
     }
   }
 
+  const langSelectPrototypeByUiLang = new Map();
+
   function getLangTagOptions() {
     return [
       ["en", "EN"],
@@ -722,6 +1109,102 @@
     ];
   }
 
+  function createLangTagSelectEl(detectedLang, authorName) {
+    const uiLang = getLang();
+    let proto = langSelectPrototypeByUiLang.get(uiLang);
+    if (!proto) {
+      proto = document.createElement("select");
+      proto.className = "lang-tag-select";
+      for (const [code, label] of getLangTagOptions()) {
+        const opt = document.createElement("option");
+        opt.value = code;
+        opt.textContent = label;
+        proto.appendChild(opt);
+      }
+      langSelectPrototypeByUiLang.set(uiLang, proto);
+    }
+    const sel = proto.cloneNode(true);
+    sel.setAttribute("aria-label", t("review.langTagAria", { author: authorName }));
+    const cleanCode = detectedLang || "und";
+    sel.value = cleanCode;
+    if (sel.value !== cleanCode && cleanCode) {
+      const opt = document.createElement("option");
+      opt.value = cleanCode;
+      opt.textContent = cleanCode.toUpperCase();
+      opt.selected = true;
+      sel.appendChild(opt);
+    }
+    return sel;
+  }
+
+  async function handleReviewLangTagChange(reviewId, nextLangRaw) {
+    if (!state.workspace || !state.workspace.active_tab) return;
+    const nextLang = String(nextLangRaw || "und").trim().toLowerCase() || "und";
+    const tabId = state.workspace.active_tab.id;
+    const isOnPoster = state.workspace.active_tab.selected_review_ids.includes(reviewId);
+
+    // Instant optimistic update on local dataset so filtering & badges respond in < 1 ms
+    let prevLang = null;
+    for (const item of state.allReviews) {
+      if (item.id === reviewId) {
+        prevLang = item.detected_lang;
+        item.detected_lang = nextLang;
+        item.lang_overridden = true;
+      }
+    }
+    const byId = state.reviewById.get(reviewId);
+    if (byId) {
+      if (prevLang === null) prevLang = byId.detected_lang;
+      byId.detected_lang = nextLang;
+      byId.lang_overridden = true;
+    }
+    for (const sel of state.workspace.selected_reviews || []) {
+      const r = sel.review || sel;
+      if (r.id === reviewId) {
+        r.detected_lang = nextLang;
+        r.lang_overridden = true;
+      }
+    }
+    state.candidateCardCache.delete(reviewId);
+
+    if (state.allReviews.length > 0) {
+      state.workspace.language_counts = recomputeLanguageCountsClient(
+        state.allReviews,
+        state.workspace.language_counts
+      );
+      state.workspace.ranked_reviews = filterAndRankReviewsClient(
+        state.allReviews,
+        state.workspace.active_tab.filters
+      );
+      renderFilterControls(state.workspace.active_tab, state.workspace.language_counts);
+      if (isOnPoster) {
+        renderSelectedReviewsList(state.workspace.selected_reviews, state.workspace.active_tab);
+      }
+      renderCandidateReviewsList(
+        state.workspace.ranked_reviews,
+        state.workspace.active_tab,
+        state.workspace.profile
+      );
+    }
+
+    try {
+      await flushPendingFilterPersist();
+      const res = await apiCall("PUT", "/api/reviews/language", {
+        platform: state.platform,
+        tab_id: tabId,
+        review_id: reviewId,
+        detected_lang: nextLang,
+        persist_only: !isOnPoster && state.allReviews.length > 0,
+      });
+      if (!res.ok) {
+        applyWorkspacePayload(res);
+      }
+    } catch (err) {
+      showToast(t("toast.langTagFailed", { err }));
+      loadWorkspace(state.platform, tabId);
+    }
+  }
+
   function toggleReviewExpanded(reviewId) {
     const isNowExpanded = !state.expandedReviewIds.has(reviewId);
     if (isNowExpanded) {
@@ -730,8 +1213,14 @@
       state.expandedReviewIds.delete(reviewId);
     }
 
+    const cached = state.candidateCardCache.get(reviewId);
+    if (cached) {
+      cached.lastExpanded = isNowExpanded;
+    }
+
     for (const li of document.querySelectorAll(`.review-item[data-review-id="${reviewId}"]`)) {
       li.classList.toggle("is-expanded", isNowExpanded);
+      li.dataset.truncExpanded = isNowExpanded ? "1" : "0";
       const txt = li.querySelector(".rev-verbatim-text");
       if (txt) txt.classList.toggle("is-clamped", !isNowExpanded);
       for (const sn of li.querySelectorAll(".rev-sub-note")) {
@@ -745,19 +1234,34 @@
     }
   }
 
-  function syncTruncationControls(listEl) {
+  function runTruncationSyncPass(listEl, paneWidthKey) {
     if (!listEl) return;
+    const pendingWrites = [];
+
+    // PHASE 1: Pure DOM layout READS (single layout pass — zero layout thrashing!)
     for (const li of listEl.querySelectorAll(".review-item[data-review-id]")) {
       const revId = Number(li.dataset.reviewId);
       const isExpanded = state.expandedReviewIds.has(revId);
+      const expKey = isExpanded ? "1" : "0";
+      if (
+        paneWidthKey !== "0" &&
+        li.dataset.truncMeasuredW === paneWidthKey &&
+        li.dataset.truncExpanded === expKey
+      ) {
+        continue;
+      }
+
       const bodyWrap = li.querySelector(".rev-body-wrap");
       const textP = li.querySelector(".rev-verbatim-text");
       if (!bodyWrap || !textP) continue;
 
       let isLong = isExpanded;
+      let measuredVisible = false;
       if (!isLong) {
-        if (textP.clientHeight > 0) {
-          isLong = textP.scrollHeight > textP.clientHeight + 2;
+        const ch = textP.clientHeight;
+        if (ch > 0) {
+          measuredVisible = true;
+          isLong = textP.scrollHeight > ch + 2;
           if (!isLong) {
             for (const sn of li.querySelectorAll(".rev-sub-note")) {
               if (sn.scrollHeight > sn.clientHeight + 2) {
@@ -767,54 +1271,100 @@
             }
           }
         } else {
-          // Fallback when list is inside a collapsed section (clientHeight === 0)
+          // Fallback when list is inside a collapsed section or below content-visibility fold
           const r = state.reviewById.get(revId);
           isLong = Boolean(
             r &&
-              ((r.original_text || "").length > 160 ||
-                (r.translated_text || "").length > 90 ||
-                (r.owner_reply_text || "").length > 90)
+              ((r.original_text || "").length > 155 ||
+                (r.translated_text || "").length > 88 ||
+                (r.owner_reply_text || "").length > 88)
           );
         }
+      } else {
+        measuredVisible = true;
       }
 
-      bodyWrap.classList.toggle("is-expandable", isLong);
-      let btn = bodyWrap.querySelector(".rev-expand-btn");
-      if (isLong) {
+      pendingWrites.push({
+        li,
+        bodyWrap,
+        isExpanded,
+        expKey,
+        isLong,
+        measuredVisible,
+      });
+    }
+
+    // PHASE 2: Pure DOM WRITES (zero layout reads!)
+    const readMoreLabel = t("review.readMore");
+    const showLessLabel = t("review.showLess");
+    for (let i = 0; i < pendingWrites.length; i++) {
+      const w = pendingWrites[i];
+      if (w.measuredVisible && paneWidthKey !== "0") {
+        w.li.dataset.truncMeasuredW = paneWidthKey;
+        w.li.dataset.truncExpanded = w.expKey;
+      }
+      w.bodyWrap.classList.toggle("is-expandable", w.isLong);
+      let btn = w.bodyWrap.querySelector(".rev-expand-btn");
+      if (w.isLong) {
         if (!btn) {
           btn = document.createElement("button");
           btn.type = "button";
           btn.className = "rev-expand-btn";
-          btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            toggleReviewExpanded(revId);
-          });
-          bodyWrap.appendChild(btn);
+          btn.dataset.action = "toggle-expand";
+          w.bodyWrap.appendChild(btn);
         }
-        btn.textContent = t(isExpanded ? "review.showLess" : "review.readMore");
-        btn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+        btn.textContent = w.isExpanded ? showLessLabel : readMoreLabel;
+        btn.setAttribute("aria-expanded", w.isExpanded ? "true" : "false");
       } else if (btn) {
         btn.remove();
       }
     }
   }
 
-  function buildReviewListItem(
-    item,
-    isSelectedSection,
-    indexInSelected,
-    totalSelected,
-    selectedOrderMap
-  ) {
+  function scheduleTruncationSync(syncSelected = true, syncCandidate = true) {
+    if (syncSelected) state.truncationDirtySelected = true;
+    if (syncCandidate) state.truncationDirtyCandidate = true;
+    if (state.truncationRafId) return;
+
+    state.truncationRafId = requestAnimationFrame(() => {
+      state.truncationRafId = 0;
+      const doSel = state.truncationDirtySelected;
+      const doCand = state.truncationDirtyCandidate;
+      state.truncationDirtySelected = false;
+      state.truncationDirtyCandidate = false;
+
+      const leftPane = document.querySelector(".left-pane");
+      const paneW = leftPane ? Math.round(leftPane.clientWidth) : 0;
+      state.leftPaneWidth = paneW;
+      const widthKey = String(paneW);
+
+      if (doSel) {
+        runTruncationSyncPass(document.getElementById("selected-reviews-list"), widthKey);
+      }
+      if (doCand) {
+        runTruncationSyncPass(document.getElementById("candidate-reviews-list"), widthKey);
+      }
+    });
+  }
+
+  function syncTruncationControls(listEl) {
+    if (!listEl) return;
+    if (listEl.id === "selected-reviews-list") {
+      scheduleTruncationSync(true, false);
+    } else if (listEl.id === "candidate-reviews-list") {
+      scheduleTruncationSync(false, true);
+    }
+  }
+
+  function buildSelectedReviewListItem(item, indexInSelected, totalSelected) {
     const rev = item.review || item;
-    const orderIdx = selectedOrderMap.has(rev.id) ? selectedOrderMap.get(rev.id) : -1;
-    const isPicked = orderIdx >= 0;
     const isExpanded = state.expandedReviewIds.has(rev.id);
 
     const li = document.createElement("li");
-    li.className = `review-item${isPicked ? " is-selected" : ""}${isExpanded ? " is-expanded" : ""}`;
+    li.className = `review-item is-selected${isExpanded ? " is-expanded" : ""}`;
     li.dataset.reviewId = String(rev.id);
-    li.dataset.section = isSelectedSection ? "selected" : "candidate";
+    li.dataset.section = "selected";
+    li.dataset.selectedIndex = String(indexInSelected);
     if (rev.detected_lang && rev.detected_lang !== "und") {
       li.lang = rev.detected_lang;
     }
@@ -831,76 +1381,56 @@
     dragGrip.title = t("review.dragHandleTitle");
     dragGrip.setAttribute("aria-hidden", "true");
     dragGrip.textContent = "⠿";
-    authorCluster.appendChild(dragGrip);
 
-    if (isSelectedSection) {
-      const numBadge = document.createElement("span");
-      numBadge.className = "order-num-badge";
-      numBadge.textContent = `#${indexInSelected + 1}`;
-      authorCluster.appendChild(numBadge);
-    }
+    const numBadge = document.createElement("span");
+    numBadge.className = "order-num-badge";
+    numBadge.textContent = `#${indexInSelected + 1}`;
 
     const authorSpan = document.createElement("span");
     authorSpan.className = "rev-author-name";
     authorSpan.textContent = rev.author_name;
-    authorCluster.appendChild(authorSpan);
+
+    authorCluster.append(dragGrip, numBadge, authorSpan);
     topRow.appendChild(authorCluster);
 
     const actionsWrap = document.createElement("div");
     actionsWrap.className = "reorder-btns";
 
-    if (isSelectedSection) {
-      if (indexInSelected > 0) {
-        const firstBtn = document.createElement("button");
-        firstBtn.type = "button";
-        firstBtn.className = "btn btn-xs btn-ghost move-first-btn";
-        firstBtn.textContent = "#1";
-        firstBtn.title = t("review.makeFirstTitle");
-        firstBtn.addEventListener("click", () => moveSelectedReviewToIndex(indexInSelected, 0));
-        actionsWrap.appendChild(firstBtn);
-      }
-
-      const upBtn = document.createElement("button");
-      upBtn.type = "button";
-      upBtn.className = "btn btn-xs btn-outline";
-      upBtn.textContent = "↑";
-      upBtn.disabled = indexInSelected === 0;
-      upBtn.setAttribute("aria-label", t("review.moveEarlierAria", { author: rev.author_name }));
-      upBtn.addEventListener("click", () => moveSelectedReview(indexInSelected, -1));
-
-      const downBtn = document.createElement("button");
-      downBtn.type = "button";
-      downBtn.className = "btn btn-xs btn-outline";
-      downBtn.textContent = "↓";
-      downBtn.disabled = indexInSelected === totalSelected - 1;
-      downBtn.setAttribute("aria-label", t("review.moveLaterAria", { author: rev.author_name }));
-      downBtn.addEventListener("click", () => moveSelectedReview(indexInSelected, 1));
-
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.className = "btn btn-xs btn-ghost remove-rev-btn";
-      removeBtn.textContent = "✕";
-      removeBtn.title = t("review.removeBtnAria", { author: rev.author_name });
-      removeBtn.setAttribute("aria-label", t("review.removeBtnAria", { author: rev.author_name }));
-      removeBtn.addEventListener("click", () => toggleReviewSelection(rev.id, false));
-
-      actionsWrap.append(upBtn, downBtn, removeBtn);
-    } else {
-      const pickBtn = document.createElement("button");
-      pickBtn.type = "button";
-      pickBtn.className = `select-order-pill${isPicked ? " is-picked" : ""}`;
-      pickBtn.setAttribute("aria-pressed", isPicked ? "true" : "false");
-      if (isPicked) {
-        pickBtn.textContent = t("review.onPageBadge", { num: orderIdx + 1 });
-        pickBtn.title = t("review.removeBtnAria", { author: rev.author_name });
-        pickBtn.setAttribute("aria-label", t("review.removeBtnAria", { author: rev.author_name }));
-      } else {
-        pickBtn.textContent = t("review.addBtn");
-        pickBtn.setAttribute("aria-label", t("review.addBtnAria", { author: rev.author_name }));
-      }
-      pickBtn.addEventListener("click", () => toggleReviewSelection(rev.id, !isPicked));
-      actionsWrap.appendChild(pickBtn);
+    if (indexInSelected > 0) {
+      const firstBtn = document.createElement("button");
+      firstBtn.type = "button";
+      firstBtn.className = "btn btn-xs btn-ghost move-first-btn";
+      firstBtn.dataset.action = "move-first";
+      firstBtn.textContent = "#1";
+      firstBtn.title = t("review.makeFirstTitle");
+      actionsWrap.appendChild(firstBtn);
     }
+
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "btn btn-xs btn-outline";
+    upBtn.dataset.action = "move-up";
+    upBtn.textContent = "↑";
+    upBtn.disabled = indexInSelected === 0;
+    upBtn.setAttribute("aria-label", t("review.moveEarlierAria", { author: rev.author_name }));
+
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.className = "btn btn-xs btn-outline";
+    downBtn.dataset.action = "move-down";
+    downBtn.textContent = "↓";
+    downBtn.disabled = indexInSelected === totalSelected - 1;
+    downBtn.setAttribute("aria-label", t("review.moveLaterAria", { author: rev.author_name }));
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn btn-xs btn-ghost remove-rev-btn";
+    removeBtn.dataset.action = "remove";
+    removeBtn.textContent = "✕";
+    removeBtn.title = t("review.removeBtnAria", { author: rev.author_name });
+    removeBtn.setAttribute("aria-label", t("review.removeBtnAria", { author: rev.author_name }));
+
+    actionsWrap.append(upBtn, downBtn, removeBtn);
     topRow.appendChild(actionsWrap);
 
     const metaRow = document.createElement("div");
@@ -913,21 +1443,7 @@
     metaRow.appendChild(ratingChip);
 
     const activePreset = state.workspace?.active_tab?.filters?.ranking_preset || "most_recent";
-    const showAiBadges = isAiRankingPreset(activePreset);
-    if (showAiBadges && typeof item.lang_rank === "number" && !isSelectedSection) {
-      const rankChip = document.createElement("span");
-      rankChip.className = "lang-rank-chip";
-      rankChip.textContent = t("review.rankInLang", {
-        rank: item.lang_rank,
-        lang:
-          !rev.detected_lang || rev.detected_lang === "und"
-            ? t("review.langUnd")
-            : rev.detected_lang.toUpperCase(),
-      });
-      metaRow.appendChild(rankChip);
-    }
-
-    if (showAiBadges && typeof item.composite_score === "number") {
+    if (isAiRankingPreset(activePreset) && typeof item.composite_score === "number") {
       const jevChip = document.createElement("span");
       jevChip.className = "jev-score-chip";
       jevChip.textContent = `Jev ${item.composite_score.toFixed(0)}%`;
@@ -945,46 +1461,10 @@
     dateSpan.textContent = formatDate(rev.published_at, rev.raw_time_label);
     metaRow.appendChild(dateSpan);
 
-    // Tiny flag + Language tag selector cluster (never edits review text)
     const langCluster = document.createElement("span");
     langCluster.className = "lang-tag-cluster";
     langCluster.appendChild(createLanguageFlagEl(rev.detected_lang));
-
-    const langSelect = document.createElement("select");
-    langSelect.className = "lang-tag-select";
-    langSelect.setAttribute("aria-label", t("review.langTagAria", { author: rev.author_name }));
-    let hasOpt = false;
-    for (const [code, label] of getLangTagOptions()) {
-      const opt = document.createElement("option");
-      opt.value = code;
-      opt.textContent = label;
-      if (code === rev.detected_lang) {
-        opt.selected = true;
-        hasOpt = true;
-      }
-      langSelect.appendChild(opt);
-    }
-    if (!hasOpt && rev.detected_lang) {
-      const opt = document.createElement("option");
-      opt.value = rev.detected_lang;
-      opt.textContent = rev.detected_lang.toUpperCase();
-      opt.selected = true;
-      langSelect.appendChild(opt);
-    }
-    langSelect.addEventListener("change", async () => {
-      try {
-        const ws = await apiCall("PUT", "/api/reviews/language", {
-          platform: state.platform,
-          tab_id: state.workspace.active_tab.id,
-          review_id: rev.id,
-          detected_lang: langSelect.value,
-        });
-        applyWorkspacePayload(ws);
-      } catch (err) {
-        showToast(t("toast.langTagFailed", { err }));
-      }
-    });
-    langCluster.appendChild(langSelect);
+    langCluster.appendChild(createLangTagSelectEl(rev.detected_lang, rev.author_name));
     metaRow.appendChild(langCluster);
 
     const bodyWrap = document.createElement("div");
@@ -1008,52 +1488,322 @@
       bodyWrap.appendChild(repNote);
     }
 
-    bodyWrap.addEventListener("click", (e) => {
-      if (e.target.closest("button")) return;
-      if (bodyWrap.classList.contains("is-expandable")) {
-        toggleReviewExpanded(rev.id);
-      }
-    });
-
     li.append(topRow, metaRow, bodyWrap);
     return li;
   }
 
-  function renderReviewLists(selectedReviews, rankedReviews, activeTab, profile) {
+  function getOrUpdateCandidateCardEl(item, selectedOrderMap, showAiBadges) {
+    const rev = item.review || item;
+    const orderIdx = selectedOrderMap.has(rev.id) ? selectedOrderMap.get(rev.id) : -1;
+    const isPicked = orderIdx >= 0;
+    const isExpanded = state.expandedReviewIds.has(rev.id);
+
+    let cached = state.candidateCardCache.get(rev.id);
+    if (!cached) {
+      const li = document.createElement("li");
+      li.className = "review-item";
+      li.dataset.reviewId = String(rev.id);
+      li.dataset.section = "candidate";
+      if (rev.detected_lang && rev.detected_lang !== "und") {
+        li.lang = rev.detected_lang;
+      }
+
+      const topRow = document.createElement("div");
+      topRow.className = "rev-top-row";
+
+      const authorCluster = document.createElement("div");
+      authorCluster.className = "rev-author-cluster";
+
+      const dragGrip = document.createElement("span");
+      dragGrip.className = "drag-grip";
+      dragGrip.dataset.dragGrip = "1";
+      dragGrip.title = t("review.dragHandleTitle");
+      dragGrip.setAttribute("aria-hidden", "true");
+      dragGrip.textContent = "⠿";
+
+      const authorSpan = document.createElement("span");
+      authorSpan.className = "rev-author-name";
+      authorSpan.textContent = rev.author_name;
+
+      authorCluster.append(dragGrip, authorSpan);
+      topRow.appendChild(authorCluster);
+
+      const actionsWrap = document.createElement("div");
+      actionsWrap.className = "reorder-btns";
+
+      const pickBtn = document.createElement("button");
+      pickBtn.type = "button";
+      pickBtn.className = "select-order-pill";
+      pickBtn.dataset.action = "toggle-pick";
+      actionsWrap.appendChild(pickBtn);
+      topRow.appendChild(actionsWrap);
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "rev-meta-row";
+
+      const ratingChip = document.createElement("span");
+      ratingChip.className = "rating-chip";
+      const iconChar = state.platform === "tripadvisor" ? "●" : "★";
+      ratingChip.textContent = `${rev.rating.toFixed(1)} ${iconChar}`;
+
+      const rankChip = document.createElement("span");
+      rankChip.className = "lang-rank-chip";
+      rankChip.hidden = true;
+
+      const jevChip = document.createElement("span");
+      jevChip.className = "jev-score-chip";
+      jevChip.hidden = true;
+
+      const dateSpan = document.createElement("span");
+      dateSpan.textContent = formatDate(rev.published_at, rev.raw_time_label);
+
+      const langCluster = document.createElement("span");
+      langCluster.className = "lang-tag-cluster";
+      langCluster.appendChild(createLanguageFlagEl(rev.detected_lang));
+      langCluster.appendChild(createLangTagSelectEl(rev.detected_lang, rev.author_name));
+
+      metaRow.append(ratingChip, rankChip, jevChip, dateSpan, langCluster);
+
+      const bodyWrap = document.createElement("div");
+      bodyWrap.className = "rev-body-wrap";
+
+      const textP = document.createElement("p");
+      textP.className = "rev-verbatim-text is-clamped";
+      textP.textContent = rev.original_text || t("review.emptyText");
+      bodyWrap.appendChild(textP);
+
+      const subNotes = [];
+      if (rev.translated_text) {
+        const trNote = document.createElement("p");
+        trNote.className = "rev-sub-note is-clamped-sub";
+        trNote.textContent = t("review.googleTransNote", { text: rev.translated_text });
+        bodyWrap.appendChild(trNote);
+        subNotes.push(trNote);
+      }
+      if (rev.owner_reply_text) {
+        const repNote = document.createElement("p");
+        repNote.className = "rev-sub-note is-clamped-sub";
+        repNote.textContent = t("review.ownerReplyNote", { text: rev.owner_reply_text });
+        bodyWrap.appendChild(repNote);
+        subNotes.push(repNote);
+      }
+
+      li.append(topRow, metaRow, bodyWrap);
+
+      cached = {
+        li,
+        pickBtn,
+        rankChip,
+        jevChip,
+        textP,
+        subNotes,
+        authorName: rev.author_name,
+        detectedLang: rev.detected_lang,
+        lastOrderIdx: -2,
+        lastExpanded: false,
+        lastRankKey: "",
+        lastScoreKey: "",
+      };
+      state.candidateCardCache.set(rev.id, cached);
+    }
+
+    if (cached.lastOrderIdx !== orderIdx) {
+      cached.lastOrderIdx = orderIdx;
+      cached.li.classList.toggle("is-selected", isPicked);
+      cached.pickBtn.classList.toggle("is-picked", isPicked);
+      cached.pickBtn.setAttribute("aria-pressed", isPicked ? "true" : "false");
+      if (isPicked) {
+        cached.pickBtn.textContent = t("review.onPageBadge", { num: orderIdx + 1 });
+        const rmLabel = t("review.removeBtnAria", { author: cached.authorName });
+        cached.pickBtn.title = rmLabel;
+        cached.pickBtn.setAttribute("aria-label", rmLabel);
+      } else {
+        cached.pickBtn.textContent = t("review.addBtn");
+        cached.pickBtn.removeAttribute("title");
+        cached.pickBtn.setAttribute(
+          "aria-label",
+          t("review.addBtnAria", { author: cached.authorName })
+        );
+      }
+    }
+
+    if (cached.lastExpanded !== isExpanded) {
+      cached.lastExpanded = isExpanded;
+      cached.li.classList.toggle("is-expanded", isExpanded);
+      cached.textP.classList.toggle("is-clamped", !isExpanded);
+      for (const sn of cached.subNotes) {
+        sn.classList.toggle("is-clamped-sub", !isExpanded);
+      }
+    }
+
+    const wantRank = showAiBadges && typeof item.lang_rank === "number";
+    const rankKey = wantRank ? `${item.lang_rank}|${cached.detectedLang}` : "";
+    if (cached.lastRankKey !== rankKey) {
+      cached.lastRankKey = rankKey;
+      if (wantRank) {
+        cached.rankChip.textContent = t("review.rankInLang", {
+          rank: item.lang_rank,
+          lang:
+            !cached.detectedLang || cached.detectedLang === "und"
+              ? t("review.langUnd")
+              : cached.detectedLang.toUpperCase(),
+        });
+        cached.rankChip.hidden = false;
+      } else {
+        cached.rankChip.hidden = true;
+      }
+    }
+
+    const wantScore = showAiBadges && typeof item.composite_score === "number";
+    const scoreKey = wantScore ? item.composite_score.toFixed(0) : "";
+    if (cached.lastScoreKey !== scoreKey) {
+      cached.lastScoreKey = scoreKey;
+      if (wantScore) {
+        cached.jevChip.textContent = `Jev ${scoreKey}%`;
+        if (item.jev) {
+          cached.jevChip.title = t("review.jevBadgeTitle", {
+            clarity: (item.jev.clarity_score * 100).toFixed(0),
+            specificity: (item.jev.specificity_score * 100).toFixed(0),
+            warmth: (item.jev.warmth_score * 100).toFixed(0),
+          });
+        }
+        cached.jevChip.hidden = false;
+      } else {
+        cached.jevChip.hidden = true;
+      }
+    }
+
+    return cached.li;
+  }
+
+  const candidateSentinelLi = document.createElement("li");
+  candidateSentinelLi.className = "candidate-load-more-item";
+  const candidateLoadMoreBtn = document.createElement("button");
+  candidateLoadMoreBtn.type = "button";
+  candidateLoadMoreBtn.className = "btn btn-outline btn-xs full-width";
+  candidateLoadMoreBtn.dataset.action = "load-more-candidates";
+  candidateSentinelLi.appendChild(candidateLoadMoreBtn);
+  let candidateScrollObserver = null;
+
+  function appendNextCandidateBatch(batchSize = CANDIDATE_BATCH_SIZE) {
+    const candUl = document.getElementById("candidate-reviews-list");
+    if (!candUl) return;
+    const entries = state.candidateEntries;
+    if (state.candidateRenderCursor >= entries.length) {
+      if (candidateSentinelLi.parentElement) candidateSentinelLi.remove();
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    let reviewsAdded = 0;
+    let idx = state.candidateRenderCursor;
+
+    while (idx < entries.length && reviewsAdded < batchSize) {
+      const entry = entries[idx++];
+      if (entry.kind === "header") {
+        const hdrLi = document.createElement("li");
+        hdrLi.className = "lang-group-header";
+
+        const titleWrap = document.createElement("span");
+        titleWrap.className = "lang-group-title";
+        if (entry.code !== "und") {
+          titleWrap.appendChild(createLanguageFlagEl(entry.code));
+        }
+        const titleSpan = document.createElement("span");
+        titleSpan.textContent = t("candidates.groupBestWritten", {
+          lang: entry.langLabel,
+          count: entry.count,
+        });
+        titleWrap.appendChild(titleSpan);
+
+        const pickBtn = document.createElement("button");
+        pickBtn.type = "button";
+        pickBtn.className = "btn btn-xs btn-outline";
+        pickBtn.dataset.action = "pick-group";
+        pickBtn.dataset.topIds = entry.topIds.join(",");
+        pickBtn.textContent = t("candidates.pickTopN", { count: entry.topIds.length });
+
+        hdrLi.append(titleWrap, pickBtn);
+        frag.appendChild(hdrLi);
+      } else {
+        frag.appendChild(
+          getOrUpdateCandidateCardEl(
+            entry.item,
+            state.currentSelectedOrderMap,
+            state.currentShowAiBadges
+          )
+        );
+        reviewsAdded += 1;
+      }
+    }
+
+    state.candidateRenderCursor = idx;
+
+    if (candidateSentinelLi.parentElement === candUl) {
+      candUl.insertBefore(frag, candidateSentinelLi);
+    } else {
+      candUl.appendChild(frag);
+    }
+
+    if (state.candidateRenderCursor < entries.length) {
+      let remainingReviews = 0;
+      for (let i = state.candidateRenderCursor; i < entries.length; i++) {
+        if (entries[i].kind === "review") remainingReviews += 1;
+      }
+      if (remainingReviews > 0) {
+        candidateLoadMoreBtn.textContent = `+ ${remainingReviews}`;
+        if (candidateSentinelLi.parentElement !== candUl) {
+          candUl.appendChild(candidateSentinelLi);
+        }
+      } else if (candidateSentinelLi.parentElement) {
+        candidateSentinelLi.remove();
+      }
+    } else if (candidateSentinelLi.parentElement) {
+      candidateSentinelLi.remove();
+    }
+
+    scheduleTruncationSync(false, true);
+  }
+
+  function renderSelectedReviewsList(selectedReviews, activeTab) {
     document.getElementById("selected-count-badge").textContent = String(selectedReviews.length);
+    const selUl = document.getElementById("selected-reviews-list");
+    const frag = document.createDocumentFragment();
+
+    if (selectedReviews.length === 0) {
+      const emptyLi = document.createElement("li");
+      emptyLi.className = "helper-caption selected-empty-drop-hint";
+      emptyLi.textContent = t("selected.empty");
+      frag.appendChild(emptyLi);
+    } else {
+      selectedReviews.forEach((item, idx) => {
+        frag.appendChild(buildSelectedReviewListItem(item, idx, selectedReviews.length));
+      });
+    }
+    selUl.replaceChildren(frag);
+    scheduleTruncationSync(true, false);
+  }
+
+  function renderCandidateReviewsList(rankedReviews, activeTab, profile) {
     document.getElementById("candidate-count-badge").textContent = String(rankedReviews.length);
-    document.getElementById("source-caption").textContent = formatSourceLabel(profile.source_label);
+    if (profile) {
+      document.getElementById("source-caption").textContent = formatSourceLabel(
+        profile.source_label
+      );
+    }
 
     const selectedOrderMap = new Map();
     activeTab.selected_review_ids.forEach((id, idx) => {
       selectedOrderMap.set(id, idx);
     });
 
-    const selUl = document.getElementById("selected-reviews-list");
-    selUl.replaceChildren();
-
-    if (selectedReviews.length === 0) {
-      const emptyLi = document.createElement("li");
-      emptyLi.className = "helper-caption selected-empty-drop-hint";
-      emptyLi.textContent = t("selected.empty");
-      selUl.appendChild(emptyLi);
-    } else {
-      selectedReviews.forEach((item, idx) => {
-        selUl.appendChild(
-          buildReviewListItem(item, true, idx, selectedReviews.length, selectedOrderMap)
-        );
-      });
-    }
-
-    const candUl = document.getElementById("candidate-reviews-list");
-    candUl.replaceChildren();
-
     const activePreset = activeTab.filters.ranking_preset || "most_recent";
+    const showAiBadges = isAiRankingPreset(activePreset);
     const isMixedLangs = !activeTab.filters.languages || activeTab.filters.languages.length !== 1;
-    const shouldGroupByLang = isAiRankingPreset(activePreset) && isMixedLangs;
+    const shouldGroupByLang = showAiBadges && isMixedLangs;
 
+    const entries = [];
     if (shouldGroupByLang) {
-      // Separate AI-ranked well-written reviews cleanly by language!
       const langNames = new Map(
         (state.workspace.language_counts || []).map((lc) => [
           lc.code,
@@ -1069,45 +1819,36 @@
       const sortedGroups = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
 
       for (const [code, groupItems] of sortedGroups) {
-        const hdrLi = document.createElement("li");
-        hdrLi.className = "lang-group-header";
-
-        const titleWrap = document.createElement("span");
-        titleWrap.className = "lang-group-title";
-        if (code !== "und") {
-          titleWrap.appendChild(createLanguageFlagEl(code));
-        }
-        const titleSpan = document.createElement("span");
-        titleSpan.textContent = t("candidates.groupBestWritten", {
-          lang: langNames.get(code) || code.toUpperCase(),
+        entries.push({
+          kind: "header",
+          code,
+          langLabel: langNames.get(code) || code.toUpperCase(),
           count: groupItems.length,
+          topIds: groupItems.slice(0, 3).map((it) => (it.review ? it.review.id : it.id)),
         });
-        titleWrap.appendChild(titleSpan);
-
-        const pickBtn = document.createElement("button");
-        pickBtn.type = "button";
-        pickBtn.className = "btn btn-xs btn-outline";
-        pickBtn.textContent = t("candidates.pickTopN", { count: Math.min(3, groupItems.length) });
-        pickBtn.addEventListener("click", () => {
-          const topIds = groupItems.slice(0, 3).map((it) => it.id);
-          updateActiveTab({ selected_review_ids: topIds });
-        });
-
-        hdrLi.append(titleWrap, pickBtn);
-        candUl.appendChild(hdrLi);
-
         for (const item of groupItems) {
-          candUl.appendChild(buildReviewListItem(item, false, 0, 0, selectedOrderMap));
+          entries.push({ kind: "review", item });
         }
       }
     } else {
       for (const item of rankedReviews) {
-        candUl.appendChild(buildReviewListItem(item, false, 0, 0, selectedOrderMap));
+        entries.push({ kind: "review", item });
       }
     }
 
-    syncTruncationControls(selUl);
-    syncTruncationControls(candUl);
+    state.candidateEntries = entries;
+    state.candidateRenderCursor = 0;
+    state.currentSelectedOrderMap = selectedOrderMap;
+    state.currentShowAiBadges = showAiBadges;
+
+    const candUl = document.getElementById("candidate-reviews-list");
+    candUl.replaceChildren();
+    appendNextCandidateBatch(CANDIDATE_BATCH_SIZE);
+  }
+
+  function renderReviewLists(selectedReviews, rankedReviews, activeTab, profile) {
+    renderSelectedReviewsList(selectedReviews, activeTab);
+    renderCandidateReviewsList(rankedReviews, activeTab, profile);
   }
 
   function buildEditHotspotEl(hotspot, scale) {
@@ -1330,8 +2071,14 @@
     if (!mount) return;
     const markup =
       state.previewMode === "qr_card" ? render.standalone_qr_svg : render.main_poster_svg;
-    mount.innerHTML = markup;
-    fitPreviewSvgToStage();
+    const previewKey = `${state.previewMode}|${markup}`;
+    if (state.lastMountedPreviewKey !== previewKey) {
+      state.lastMountedPreviewKey = previewKey;
+      mount.innerHTML = markup;
+      fitPreviewSvgToStage();
+    } else {
+      renderPosterInteractiveOverlay();
+    }
     const expandDlg = document.getElementById("dialog-preview-expand");
     if (expandDlg && expandDlg.open) {
       renderExpandedPreview();
@@ -1355,9 +2102,13 @@
       }
       const leftPane = document.querySelector(".left-pane");
       if (leftPane) {
-        new ResizeObserver(() => {
-          syncTruncationControls(document.getElementById("selected-reviews-list"));
-          syncTruncationControls(document.getElementById("candidate-reviews-list"));
+        new ResizeObserver((entries) => {
+          const entry = entries && entries[0];
+          const nextW = entry ? Math.round(entry.contentRect.width) : Math.round(leftPane.clientWidth);
+          if (nextW > 0 && nextW !== state.leftPaneWidth) {
+            state.leftPaneWidth = nextW;
+            scheduleTruncationSync(true, true);
+          }
         }).observe(leftPane);
       }
     });
@@ -1366,6 +2117,13 @@
   async function updateActiveTab(partial) {
     if (!state.workspace || !state.workspace.active_tab) return;
     const cur = state.workspace.active_tab;
+    // Cancel any debounced filter-only persist since this PUT saves the latest filters too
+    if (state.filterPersistTimer) {
+      clearTimeout(state.filterPersistTimer);
+      state.filterPersistTimer = null;
+    }
+    state.pendingPersistPayload = null;
+    const reqSeq = ++state.tabMutationSeq;
     try {
       const ws = await apiCall("PUT", "/api/tabs", {
         id: cur.id,
@@ -1376,7 +2134,9 @@
             ? partial.selected_review_ids
             : cur.selected_review_ids,
         layout: partial.layout !== undefined ? partial.layout : cur.layout,
+        skip_all_reviews: state.allReviews.length > 0,
       });
+      if (reqSeq !== state.tabMutationSeq) return;
       applyWorkspacePayload(ws);
     } catch (err) {
       showToast(t("toast.updateFailed", { err }));
@@ -2077,37 +2837,39 @@
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
-  async function exportDocument(target, format) {
-    if (!state.workspace) return;
+  async function exportDocument(target, format, extraOpts = {}) {
+    if (!state.workspace) return false;
     const fit = state.workspace.render.fit_report;
     if (target === "main_poster" && !fit.fits_on_single_page) {
       const proceed = window.confirm(t("export.confirmOverflow"));
-      if (!proceed) return;
+      if (!proceed) return false;
     }
 
     const isTauriDesktop = Boolean(window.__TAURI__?.core?.invoke);
+    const reqBody = {
+      platform: state.platform,
+      tab_id: state.workspace.active_tab.id,
+      target,
+      format,
+    };
+    if (extraOpts.qrMode) reqBody.qr_mode = extraOpts.qrMode;
+    if (extraOpts.qrShape) reqBody.qr_shape = extraOpts.qrShape;
 
     try {
       if (isTauriDesktop) {
         const res = await apiCall("POST", "/api/export", {
-          platform: state.platform,
-          tab_id: state.workspace.active_tab.id,
-          target,
-          format,
+          ...reqBody,
           prompt_save_dialog: true,
         });
-        if (res.cancelled) return;
+        if (res.cancelled) return false;
         state.lastExportDir = res.saved_dir || res.exports_dir || null;
         showToast(t("export.saved", { file: res.file_name, path: res.saved_path }), true);
-        return;
+        return true;
       }
 
       // Standalone browser mode: generate bytes without silently dumping into an app folder
       const res = await apiCall("POST", "/api/export", {
-        platform: state.platform,
-        tab_id: state.workspace.active_tab.id,
-        target,
-        format,
+        ...reqBody,
         prompt_save_dialog: false,
         save_to_disk: false,
       });
@@ -2128,19 +2890,72 @@
           await writable.write(base64ToBytes(res.bytes_b64));
           await writable.close();
           showToast(t("export.savedBrowser", { file: handle.name || res.file_name }), false);
-          return;
+          return true;
         } catch (pickerErr) {
           if (pickerErr && pickerErr.name === "AbortError") {
-            return;
+            return false;
           }
         }
       }
 
       triggerBrowserDownload(res.bytes_b64, res.mime_type, res.file_name);
       showToast(t("export.savedBrowser", { file: res.file_name }), false);
+      return true;
+    } catch (err) {
+      showToast(t("export.failed", { err }));
+      return false;
+    }
+  }
+
+  function syncQrExportModeSelection() {
+    const radios = document.querySelectorAll('input[name="qr-card-mode"]');
+    for (const radio of radios) {
+      const isSelected = radio.value === state.qrExportMode;
+      radio.checked = isSelected;
+      const card = radio.closest(".qr-option-card");
+      if (card) card.classList.toggle("is-selected", isSelected);
+    }
+  }
+
+  async function refreshQrExportModalPreviews() {
+    if (!state.workspace) return;
+    const shape = state.qrExportShape || "portrait";
+    try {
+      const data = await apiCall(
+        "GET",
+        `/api/qr-card/previews?platform=${encodeURIComponent(state.platform)}&shape=${encodeURIComponent(shape)}`
+      );
+      const readEl = document.getElementById("qr-modal-preview-read");
+      const leaveEl = document.getElementById("qr-modal-preview-leave");
+      const bothEl = document.getElementById("qr-modal-preview-both");
+      if (readEl) readEl.innerHTML = data.read_svg || "";
+      if (leaveEl) leaveEl.innerHTML = data.leave_svg || "";
+      if (bothEl) bothEl.innerHTML = data.both_svg || "";
     } catch (err) {
       showToast(t("export.failed", { err }));
     }
+  }
+
+  async function openQrExportModal() {
+    if (!state.workspace) return;
+    const layout = state.workspace.active_tab?.layout || {};
+    if (layout.show_qr_on_main && layout.show_read_qr_on_main) {
+      state.qrExportMode = "both";
+    } else if (layout.show_read_qr_on_main && !layout.show_qr_on_main) {
+      state.qrExportMode = "read";
+    } else {
+      state.qrExportMode = "leave";
+    }
+    const shapeSelect = document.getElementById("select-qr-card-shape");
+    if (shapeSelect) {
+      shapeSelect.value = state.qrExportShape || "portrait";
+    }
+    syncQrExportModeSelection();
+    const dlg = document.getElementById("dialog-export-qr");
+    if (dlg) {
+      dlg.showModal();
+    }
+    await refreshQrExportModalPreviews();
   }
 
   function syncGuideModalHeader() {
@@ -2358,6 +3173,7 @@
     document.getElementById("btn-dup-tab").addEventListener("click", async () => {
       if (!state.workspace) return;
       try {
+        await flushPendingFilterPersist();
         const ws = await apiCall("POST", "/api/tabs", {
           platform: state.platform,
           duplicate_from_id: state.workspace.active_tab.id,
@@ -2373,6 +3189,7 @@
       const cur = state.workspace.active_tab;
       if (!window.confirm(t("tabs.confirmDelete", { name: cur.name }))) return;
       try {
+        await flushPendingFilterPersist();
         const ws = await apiCall("DELETE", "/api/tabs", { id: cur.id });
         applyWorkspacePayload(ws);
       } catch (err) {
@@ -2380,32 +3197,126 @@
       }
     });
 
-    // Filters
+    // Delegated instant click handler on Language & Flag Filter Pills
+    document.getElementById("lang-pills-row").addEventListener("click", (e) => {
+      const pill = e.target.closest(".lang-pill");
+      if (!pill || !state.workspace || !state.workspace.active_tab) return;
+      const f = state.workspace.active_tab.filters;
+      const code = pill.dataset.langCode || "";
+      if (!code) {
+        if (!f.languages || f.languages.length === 0) return;
+        applyFiltersLocally({ ...f, languages: [] });
+        return;
+      }
+      const current = Array.isArray(f.languages) ? f.languages : [];
+      const nextLangs = current.includes(code)
+        ? current.filter((c) => c !== code)
+        : [...current, code];
+      applyFiltersLocally({ ...f, languages: nextLangs });
+    });
+
+    // Delegated event listeners for review lists (eliminates hundreds of per-card closures)
+    const handleReviewListClick = (e) => {
+      const actionBtn = e.target.closest("button[data-action]");
+      if (actionBtn) {
+        const action = actionBtn.dataset.action;
+        if (action === "load-more-candidates") {
+          appendNextCandidateBatch(CANDIDATE_BATCH_SIZE);
+          return;
+        }
+        if (action === "pick-group") {
+          const topIds = (actionBtn.dataset.topIds || "")
+            .split(",")
+            .map(Number)
+            .filter(Boolean);
+          updateActiveTab({ selected_review_ids: topIds });
+          return;
+        }
+        const li = actionBtn.closest(".review-item[data-review-id]");
+        if (!li) return;
+        const revId = Number(li.dataset.reviewId);
+        if (action === "toggle-expand") {
+          e.stopPropagation();
+          toggleReviewExpanded(revId);
+        } else if (action === "toggle-pick") {
+          const isPicked = actionBtn.getAttribute("aria-pressed") === "true";
+          toggleReviewSelection(revId, !isPicked);
+        } else if (action === "remove") {
+          toggleReviewSelection(revId, false);
+        } else if (action === "move-first") {
+          moveSelectedReviewToIndex(Number(li.dataset.selectedIndex), 0);
+        } else if (action === "move-up") {
+          moveSelectedReview(Number(li.dataset.selectedIndex), -1);
+        } else if (action === "move-down") {
+          moveSelectedReview(Number(li.dataset.selectedIndex), 1);
+        }
+        return;
+      }
+
+      if (e.target.closest("button, select, input, a")) return;
+      const bodyWrap = e.target.closest(".rev-body-wrap.is-expandable");
+      if (bodyWrap) {
+        const li = bodyWrap.closest(".review-item[data-review-id]");
+        if (li) {
+          toggleReviewExpanded(Number(li.dataset.reviewId));
+        }
+      }
+    };
+
+    const handleReviewListChange = (e) => {
+      const sel = e.target.closest("select.lang-tag-select");
+      if (!sel) return;
+      const li = sel.closest(".review-item[data-review-id]");
+      if (!li) return;
+      handleReviewLangTagChange(Number(li.dataset.reviewId), sel.value);
+    };
+
+    const selListEl = document.getElementById("selected-reviews-list");
+    const candListEl = document.getElementById("candidate-reviews-list");
+    selListEl.addEventListener("click", handleReviewListClick);
+    selListEl.addEventListener("change", handleReviewListChange);
+    candListEl.addEventListener("click", handleReviewListClick);
+    candListEl.addEventListener("change", handleReviewListChange);
+
+    if (typeof IntersectionObserver === "function") {
+      const leftPane = document.querySelector(".left-pane");
+      candidateScrollObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((en) => en.isIntersecting)) {
+            appendNextCandidateBatch(CANDIDATE_BATCH_SIZE);
+          }
+        },
+        { root: leftPane || null, rootMargin: "360px 0px" }
+      );
+      candidateScrollObserver.observe(candidateSentinelLi);
+    }
+
+    // Filters (instant local filtering + debounced background persistence)
     document.getElementById("select-min-rating").addEventListener("change", (e) => {
       const f = state.workspace.active_tab.filters;
-      updateActiveTab({ filters: { ...f, min_rating: Number(e.target.value) } });
+      applyFiltersLocally({ ...f, min_rating: Number(e.target.value) });
     });
 
     document.getElementById("select-date-preset").addEventListener("change", (e) => {
       const f = state.workspace.active_tab.filters;
       const preset = e.target.value;
       document.getElementById("custom-dates-row").hidden = preset !== "custom";
-      updateActiveTab({ filters: { ...f, date_preset: preset } });
+      applyFiltersLocally({ ...f, date_preset: preset });
     });
 
     document.getElementById("input-date-from").addEventListener("change", (e) => {
       const f = state.workspace.active_tab.filters;
-      updateActiveTab({ filters: { ...f, date_from: e.target.value || null } });
+      applyFiltersLocally({ ...f, date_from: e.target.value || null });
     });
 
     document.getElementById("input-date-to").addEventListener("change", (e) => {
       const f = state.workspace.active_tab.filters;
-      updateActiveTab({ filters: { ...f, date_to: e.target.value || null } });
+      applyFiltersLocally({ ...f, date_to: e.target.value || null });
     });
 
     document.getElementById("select-ranking-preset").addEventListener("change", (e) => {
       const f = state.workspace.active_tab.filters;
-      updateActiveTab({ filters: { ...f, ranking_preset: e.target.value } });
+      applyFiltersLocally({ ...f, ranking_preset: e.target.value });
     });
 
     const runJevScoring = async () => {
@@ -2414,6 +3325,7 @@
         openActivationModal();
         return;
       }
+      await flushPendingFilterPersist();
       const btn = document.getElementById("btn-run-jev");
       const specPrompt = document.getElementById("input-specialty-prompt").value.trim();
       btn.disabled = true;
@@ -2469,9 +3381,11 @@
     document.getElementById("btn-apply-specialty").addEventListener("click", async () => {
       if (!state.workspace) return;
       const specPrompt = document.getElementById("input-specialty-prompt").value.trim();
-      await updateActiveTab({
-        filters: { ...state.workspace.active_tab.filters, specialty_prompt: specPrompt },
+      applyFiltersLocally({
+        ...state.workspace.active_tab.filters,
+        specialty_prompt: specPrompt,
       });
+      await flushPendingFilterPersist();
       if (specPrompt && state.workspace.activation.unlocked) {
         await runJevScoring();
       }
@@ -2667,11 +3581,43 @@
       .getElementById("btn-export-poster-svg")
       .addEventListener("click", () => exportDocument("main_poster", "svg"));
     document
-      .getElementById("btn-export-qr-pdf")
-      .addEventListener("click", () => exportDocument("qr_card", "pdf"));
-    document
-      .getElementById("btn-export-qr-svg")
-      .addEventListener("click", () => exportDocument("qr_card", "svg"));
+      .getElementById("btn-open-export-qr")
+      .addEventListener("click", () => openQrExportModal());
+
+    // Export QR Card modal events
+    document.getElementById("select-qr-card-shape").addEventListener("change", (e) => {
+      state.qrExportShape = e.target.value;
+      refreshQrExportModalPreviews();
+    });
+    for (const radio of document.querySelectorAll('input[name="qr-card-mode"]')) {
+      radio.addEventListener("change", (e) => {
+        if (e.target.checked) {
+          state.qrExportMode = e.target.value;
+          syncQrExportModeSelection();
+        }
+      });
+    }
+    document.getElementById("btn-qr-modal-edit-links").addEventListener("click", () => {
+      openEditQrModal(state.qrExportMode === "read" ? "read" : "leave");
+    });
+    document.getElementById("btn-qr-modal-export-pdf").addEventListener("click", async () => {
+      const saved = await exportDocument("qr_card", "pdf", {
+        qrMode: state.qrExportMode,
+        qrShape: state.qrExportShape,
+      });
+      if (saved) {
+        document.getElementById("dialog-export-qr").close();
+      }
+    });
+    document.getElementById("btn-qr-modal-export-svg").addEventListener("click", async () => {
+      const saved = await exportDocument("qr_card", "svg", {
+        qrMode: state.qrExportMode,
+        qrShape: state.qrExportShape,
+      });
+      if (saved) {
+        document.getElementById("dialog-export-qr").close();
+      }
+    });
 
     document.getElementById("btn-toast-open-folder").addEventListener("click", async () => {
       try {
@@ -2882,6 +3828,10 @@
         applyWorkspacePayload(ws);
         document.getElementById("dialog-edit-qr").close();
         showToast(t("toast.qrSaved"));
+        const exportQrDlg = document.getElementById("dialog-export-qr");
+        if (exportQrDlg && exportQrDlg.open) {
+          refreshQrExportModalPreviews();
+        }
       } catch (err) {
         showToast(`${err}`);
       }

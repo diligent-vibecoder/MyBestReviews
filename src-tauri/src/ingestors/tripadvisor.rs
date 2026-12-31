@@ -217,14 +217,12 @@ pub async fn sync_tripadvisor_content_api(
 
     let review_qr_url = details_json
         .get("write_review")
-        .or_else(|| details_json.get("web_url"))
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
     let read_reviews_qr_url = details_json
         .get("web_url")
-        .or_else(|| details_json.get("write_review"))
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());

@@ -1,19 +1,22 @@
-use crate::demo_data::{build_demo_reviews, default_demo_store_info};
+use crate::demo_data::{build_demo_reviews, default_demo_store_info, is_demo_qr_url};
 use crate::language::{detect_review_language, is_short_review_text};
 use crate::models::{
     JevScore, NewReviewInput, Platform, Review, ReviewWithScore, SelectionFilters, SelectionLayout,
     SelectionTab, StoreProfile,
 };
+use crate::poster_svg::is_appropriate_qr_url;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 #[derive(Clone)]
 pub struct Database {
     db_path: PathBuf,
+    conn: Arc<Mutex<Connection>>,
 }
 
 impl Database {
@@ -22,8 +25,10 @@ impl Database {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create database directory '{}': {}", parent.display(), e))?;
         }
+        let conn = Self::init_connection(db_path)?;
         let db = Self {
             db_path: db_path.to_path_buf(),
+            conn: Arc::new(Mutex::new(conn)),
         };
         db.init_schema()?;
         if seed_demo {
@@ -37,18 +42,27 @@ impl Database {
         self.db_path.clone()
     }
 
-    fn open_conn(&self) -> Result<Connection, String> {
-        let conn = Connection::open(&self.db_path)
-            .map_err(|e| format!("Failed to open SQLite database '{}': {}", self.db_path.display(), e))?;
+    fn init_connection(db_path: &Path) -> Result<Connection, String> {
+        let conn = Connection::open(db_path)
+            .map_err(|e| format!("Failed to open SQLite database '{}': {}", db_path.display(), e))?;
         conn.busy_timeout(Duration::from_millis(5000))
             .map_err(|e| format!("Failed to set SQLite busy_timeout: {}", e))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;",
+             PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -8000;",
         )
         .map_err(|e| format!("Failed to configure SQLite PRAGMAs: {}", e))?;
+        conn.set_prepared_statement_cache_capacity(32);
         Ok(conn)
+    }
+
+    fn open_conn(&self) -> Result<MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|e| format!("SQLite connection mutex poisoned: {}", e))
     }
 
     fn init_schema(&self) -> Result<(), String> {
@@ -232,12 +246,28 @@ impl Database {
                     )
                     .map_err(|e| format!("Insert demo store_profile failed: {}", e))?;
                 } else {
-                    // Backfill read_reviews_qr_url on upgraded DBs if still empty
-                    conn.execute(
-                        "UPDATE store_profiles SET read_reviews_qr_url = ?1 WHERE platform = ?2 AND read_reviews_qr_url = ''",
-                        params![read_qr_url, p_str],
-                    )
-                    .map_err(|e| format!("Backfill read_reviews_qr_url failed: {}", e))?;
+                    // Clean up any leftover demo QR URLs that leaked into live mode on older DBs
+                    let row_opt: Option<(String, String, String)> = conn
+                        .query_row(
+                            "SELECT mode, review_qr_url, read_reviews_qr_url FROM store_profiles WHERE platform = ?1",
+                            params![p_str],
+                            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                        )
+                        .optional()
+                        .map_err(|e| format!("Query store_profiles QR cleanup failed: {}", e))?;
+                    if let Some((mode, rev_qr, read_qr)) = row_opt {
+                        if mode == "live" {
+                            let next_rev = if is_demo_qr_url(&rev_qr) { "" } else { rev_qr.as_str() };
+                            let next_read = if is_demo_qr_url(&read_qr) { "" } else { read_qr.as_str() };
+                            if next_rev != rev_qr || next_read != read_qr {
+                                conn.execute(
+                                    "UPDATE store_profiles SET review_qr_url = ?1, read_reviews_qr_url = ?2 WHERE platform = ?3",
+                                    params![next_rev, next_read, p_str],
+                                )
+                                .map_err(|e| format!("Clean live demo QR URLs failed: {}", e))?;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -387,9 +417,11 @@ impl Database {
 
     pub fn count_reviews(&self, platform: Platform, is_demo: bool) -> Result<usize, String> {
         let conn = self.open_conn()?;
-        let cnt: i64 = conn
+        let mut stmt = conn
+            .prepare_cached("SELECT COUNT(*) FROM reviews WHERE platform = ?1 AND is_demo = ?2")
+            .map_err(|e| format!("Failed to prepare count_reviews: {}", e))?;
+        let cnt: i64 = stmt
             .query_row(
-                "SELECT COUNT(*) FROM reviews WHERE platform = ?1 AND is_demo = ?2",
                 params![platform.as_str(), if is_demo { 1 } else { 0 }],
                 |row| row.get(0),
             )
@@ -399,33 +431,36 @@ impl Database {
 
     pub fn get_store_profile(&self, platform: Platform) -> Result<StoreProfile, String> {
         let conn = self.open_conn()?;
-        let live_cnt = self.count_reviews(platform, false)?;
-        let demo_cnt = self.count_reviews(platform, true)?;
-        conn.query_row(
-            "SELECT platform, mode, store_name, store_subtitle, store_subscript, overall_rating,
-                    total_review_count, review_qr_url, read_reviews_qr_url, poster_locale, source_label, captured_at
-             FROM store_profiles WHERE platform = ?1",
-            params![platform.as_str()],
-            |row| {
-                Ok(StoreProfile {
-                    platform: row.get(0)?,
-                    mode: row.get(1)?,
-                    store_name: row.get(2)?,
-                    store_subtitle: row.get(3)?,
-                    store_subscript: row.get(4)?,
-                    overall_rating: row.get(5)?,
-                    total_review_count: row.get(6)?,
-                    review_qr_url: row.get(7)?,
-                    read_reviews_qr_url: row.get(8)?,
-                    poster_locale: row.get(9)?,
-                    source_label: row.get(10)?,
-                    captured_at: row.get(11)?,
-                    has_live_reviews: live_cnt > 0,
-                    live_review_count: live_cnt,
-                    demo_review_count: demo_cnt,
-                })
-            },
-        )
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT platform, mode, store_name, store_subtitle, store_subscript, overall_rating,
+                        total_review_count, review_qr_url, read_reviews_qr_url, poster_locale, source_label, captured_at,
+                        (SELECT COUNT(*) FROM reviews WHERE platform = ?1 AND is_demo = 0),
+                        (SELECT COUNT(*) FROM reviews WHERE platform = ?1 AND is_demo = 1)
+                 FROM store_profiles WHERE platform = ?1",
+            )
+            .map_err(|e| format!("Prepare get_store_profile failed: {}", e))?;
+        stmt.query_row(params![platform.as_str()], |row| {
+            let live_cnt = row.get::<_, i64>(12)?.max(0) as usize;
+            let demo_cnt = row.get::<_, i64>(13)?.max(0) as usize;
+            Ok(StoreProfile {
+                platform: row.get(0)?,
+                mode: row.get(1)?,
+                store_name: row.get(2)?,
+                store_subtitle: row.get(3)?,
+                store_subscript: row.get(4)?,
+                overall_rating: row.get(5)?,
+                total_review_count: row.get(6)?,
+                review_qr_url: row.get(7)?,
+                read_reviews_qr_url: row.get(8)?,
+                poster_locale: row.get(9)?,
+                source_label: row.get(10)?,
+                captured_at: row.get(11)?,
+                has_live_reviews: live_cnt > 0,
+                live_review_count: live_cnt,
+                demo_review_count: demo_cnt,
+            })
+        })
         .map_err(|e| format!("Failed to load store profile for {}: {}", platform.as_str(), e))
     }
 
@@ -479,6 +514,7 @@ impl Database {
             _ => current.mode.clone(),
         };
 
+        let (_, _, _, _, demo_qr, demo_read_qr) = default_demo_store_info(platform);
         let next_name = store_name
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
@@ -490,34 +526,53 @@ impl Database {
         let next_subscr = store_subscript
             .map(|s| s.trim().to_string())
             .unwrap_or(current.store_subscript);
-        let next_qr = review_qr_url
+        let mut next_qr = review_qr_url
             .map(|s| s.trim().to_string())
             .unwrap_or(current.review_qr_url);
-        let next_read_qr = read_reviews_qr_url
+        let mut next_read_qr = read_reviews_qr_url
             .map(|s| s.trim().to_string())
             .unwrap_or(current.read_reviews_qr_url);
+
+        if next_mode == "live" {
+            if is_demo_qr_url(&next_qr) {
+                next_qr.clear();
+            }
+            if is_demo_qr_url(&next_read_qr) {
+                next_read_qr.clear();
+            }
+        } else if current.mode == "live" && next_mode == "demo" {
+            if review_qr_url.is_none() && next_qr.is_empty() {
+                next_qr = demo_qr.to_string();
+            }
+            if read_reviews_qr_url.is_none() && next_read_qr.is_empty() {
+                next_read_qr = demo_read_qr.to_string();
+            }
+        }
+
         let next_locale = poster_locale
             .map(|s| s.trim().to_lowercase())
             .filter(|s| !s.is_empty())
             .unwrap_or(current.poster_locale);
 
-        let conn = self.open_conn()?;
-        conn.execute(
-            "UPDATE store_profiles
-             SET mode = ?1, store_name = ?2, store_subtitle = ?3, store_subscript = ?4, review_qr_url = ?5, read_reviews_qr_url = ?6, poster_locale = ?7
-             WHERE platform = ?8",
-            params![
-                next_mode,
-                next_name,
-                next_sub,
-                next_subscr,
-                next_qr,
-                next_read_qr,
-                next_locale,
-                platform.as_str()
-            ],
-        )
-        .map_err(|e| format!("Failed to update store display settings: {}", e))?;
+        {
+            let conn = self.open_conn()?;
+            conn.execute(
+                "UPDATE store_profiles
+                 SET mode = ?1, store_name = ?2, store_subtitle = ?3, store_subscript = ?4, review_qr_url = ?5, read_reviews_qr_url = ?6, poster_locale = ?7
+                 WHERE platform = ?8",
+                params![
+                    next_mode,
+                    next_name,
+                    next_sub,
+                    next_subscr,
+                    next_qr,
+                    next_read_qr,
+                    next_locale,
+                    platform.as_str()
+                ],
+            )
+            .map_err(|e| format!("Failed to update store display settings: {}", e))?;
+        }
 
         self.get_store_profile(platform)
     }
@@ -563,14 +618,14 @@ impl Database {
             .unwrap_or(current.store_subtitle);
         let clean_qr = review_qr_url
             .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .unwrap_or(current.review_qr_url);
+            .filter(|s| is_appropriate_qr_url(s, false))
+            .unwrap_or("")
+            .to_string();
         let clean_read_qr = read_reviews_qr_url
             .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .unwrap_or(current.read_reviews_qr_url);
+            .filter(|s| is_appropriate_qr_url(s, false))
+            .unwrap_or("")
+            .to_string();
 
         {
             let conn = self.open_conn()?;
@@ -735,7 +790,7 @@ impl Database {
     pub fn list_reviews_raw(&self, platform: Platform, is_demo: bool) -> Result<Vec<Review>, String> {
         let conn = self.open_conn()?;
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT id, platform, is_demo, external_uid, author_name, rating,
                         original_text, translated_text, owner_reply_text, owner_reply_at,
                         published_at, raw_time_label, detected_lang, lang_overridden,
@@ -815,7 +870,7 @@ impl Database {
     pub fn get_jev_scores_map(&self, platform: Platform, is_demo: bool) -> Result<HashMap<i64, JevScore>, String> {
         let conn = self.open_conn()?;
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT s.review_id, s.model_used, s.clarity_score, s.specificity_score,
                         s.warmth_score, s.confidence, s.specialty_prompt, s.specialty_score, s.scored_at
                  FROM review_jev_scores s
@@ -851,30 +906,94 @@ impl Database {
         Ok(map)
     }
 
+    pub fn list_reviews_with_scores(
+        &self,
+        platform: Platform,
+        is_demo: bool,
+    ) -> Result<Vec<ReviewWithScore>, String> {
+        let conn = self.open_conn()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT r.id, r.platform, r.is_demo, r.external_uid, r.author_name, r.rating,
+                        r.original_text, r.translated_text, r.owner_reply_text, r.owner_reply_at,
+                        r.published_at, r.raw_time_label, r.detected_lang, r.lang_overridden,
+                        r.word_count, r.char_count, r.captured_at,
+                        s.model_used, s.clarity_score, s.specificity_score,
+                        s.warmth_score, s.confidence, s.specialty_prompt, s.specialty_score, s.scored_at
+                 FROM reviews r
+                 LEFT JOIN review_jev_scores s ON s.review_id = r.id
+                 WHERE r.platform = ?1 AND r.is_demo = ?2
+                 ORDER BY r.published_at DESC, r.id DESC",
+            )
+            .map_err(|e| format!("Prepare list_reviews_with_scores failed: {}", e))?;
+
+        let rows = stmt
+            .query_map(
+                params![platform.as_str(), if is_demo { 1 } else { 0 }],
+                |row| {
+                    let id: i64 = row.get(0)?;
+                    let review = Review {
+                        id,
+                        platform: row.get(1)?,
+                        is_demo: row.get::<_, i64>(2)? != 0,
+                        external_uid: row.get(3)?,
+                        author_name: row.get(4)?,
+                        rating: row.get(5)?,
+                        original_text: row.get(6)?,
+                        translated_text: row.get(7)?,
+                        owner_reply_text: row.get(8)?,
+                        owner_reply_at: row.get(9)?,
+                        published_at: row.get(10)?,
+                        raw_time_label: row.get(11)?,
+                        detected_lang: row.get(12)?,
+                        lang_overridden: row.get::<_, i64>(13)? != 0,
+                        word_count: row.get::<_, i64>(14)?.max(0) as usize,
+                        char_count: row.get::<_, i64>(15)?.max(0) as usize,
+                        captured_at: row.get(16)?,
+                    };
+                    let model_used: Option<String> = row.get(17)?;
+                    let jev = if let Some(m) = model_used {
+                        Some(JevScore {
+                            review_id: id,
+                            model_used: m,
+                            clarity_score: row.get(18)?,
+                            specificity_score: row.get(19)?,
+                            warmth_score: row.get(20)?,
+                            confidence: row.get(21)?,
+                            specialty_prompt: row.get(22)?,
+                            specialty_score: row.get(23)?,
+                            scored_at: row.get(24)?,
+                        })
+                    } else {
+                        None
+                    };
+                    Ok(ReviewWithScore {
+                        review,
+                        jev,
+                        composite_score: None,
+                        lang_rank: None,
+                        lang_total: None,
+                    })
+                },
+            )
+            .map_err(|e| format!("Query list_reviews_with_scores failed: {}", e))?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("ReviewWithScore decode error: {}", e))?);
+        }
+        Ok(out)
+    }
+
     pub fn list_reviews_for_active_mode(&self, platform: Platform) -> Result<Vec<ReviewWithScore>, String> {
         let profile = self.get_store_profile(platform)?;
-        let is_demo = profile.mode != "live";
-        let reviews = self.list_reviews_raw(platform, is_demo)?;
-        let scores = self.get_jev_scores_map(platform, is_demo)?;
-        Ok(reviews
-            .into_iter()
-            .map(|r| {
-                let jev = scores.get(&r.id).cloned();
-                ReviewWithScore {
-                    review: r,
-                    jev,
-                    composite_score: None,
-                    lang_rank: None,
-                    lang_total: None,
-                }
-            })
-            .collect())
+        self.list_reviews_with_scores(platform, profile.mode != "live")
     }
 
     pub fn list_selection_tabs(&self, platform: Platform) -> Result<Vec<SelectionTab>, String> {
         let conn = self.open_conn()?;
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT id, platform, name, position, filters_json, selected_review_ids_json, layout_json, updated_at
                  FROM selection_tabs
                  WHERE platform = ?1
@@ -909,26 +1028,27 @@ impl Database {
 
     pub fn get_selection_tab(&self, tab_id: i64) -> Result<SelectionTab, String> {
         let conn = self.open_conn()?;
-        conn.query_row(
-            "SELECT id, platform, name, position, filters_json, selected_review_ids_json, layout_json, updated_at
-             FROM selection_tabs WHERE id = ?1",
-            params![tab_id],
-            |row| {
-                let filters_str: String = row.get(4)?;
-                let ids_str: String = row.get(5)?;
-                let layout_str: String = row.get(6)?;
-                Ok(SelectionTab {
-                    id: row.get(0)?,
-                    platform: row.get(1)?,
-                    name: row.get(2)?,
-                    position: row.get(3)?,
-                    filters: serde_json::from_str(&filters_str).unwrap_or_default(),
-                    selected_review_ids: serde_json::from_str(&ids_str).unwrap_or_default(),
-                    layout: serde_json::from_str(&layout_str).unwrap_or_default(),
-                    updated_at: row.get(7)?,
-                })
-            },
-        )
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT id, platform, name, position, filters_json, selected_review_ids_json, layout_json, updated_at
+                 FROM selection_tabs WHERE id = ?1",
+            )
+            .map_err(|e| format!("Prepare get_selection_tab failed: {}", e))?;
+        stmt.query_row(params![tab_id], |row| {
+            let filters_str: String = row.get(4)?;
+            let ids_str: String = row.get(5)?;
+            let layout_str: String = row.get(6)?;
+            Ok(SelectionTab {
+                id: row.get(0)?,
+                platform: row.get(1)?,
+                name: row.get(2)?,
+                position: row.get(3)?,
+                filters: serde_json::from_str(&filters_str).unwrap_or_default(),
+                selected_review_ids: serde_json::from_str(&ids_str).unwrap_or_default(),
+                layout: serde_json::from_str(&layout_str).unwrap_or_default(),
+                updated_at: row.get(7)?,
+            })
+        })
         .map_err(|e| format!("Selection tab #{} not found: {}", tab_id, e))
     }
 
@@ -945,46 +1065,48 @@ impl Database {
         } else {
             name.trim()
         };
-        let conn = self.open_conn()?;
-        let max_pos: i64 = conn
-            .query_row(
-                "SELECT COALESCE(MAX(position), -1) FROM selection_tabs WHERE platform = ?1",
-                params![platform.as_str()],
-                |row| row.get(0),
+        let new_id = {
+            let conn = self.open_conn()?;
+            let max_pos: i64 = conn
+                .query_row(
+                    "SELECT COALESCE(MAX(position), -1) FROM selection_tabs WHERE platform = ?1",
+                    params![platform.as_str()],
+                    |row| row.get(0),
+                )
+                .unwrap_or(-1);
+
+            let now = Utc::now().to_rfc3339();
+            let filters_json = serde_json::to_string(&filters).unwrap_or_else(|_| "{}".to_string());
+            let ids_json =
+                serde_json::to_string(&selected_review_ids).unwrap_or_else(|_| "[]".to_string());
+            let layout_json = serde_json::to_string(&layout).unwrap_or_else(|_| "{}".to_string());
+
+            conn.execute(
+                "INSERT INTO selection_tabs (platform, name, position, filters_json, selected_review_ids_json, layout_json, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    platform.as_str(),
+                    clean_name,
+                    max_pos + 1,
+                    filters_json,
+                    ids_json,
+                    layout_json,
+                    now
+                ],
             )
-            .unwrap_or(-1);
+            .map_err(|e| format!("Failed to create selection tab: {}", e))?;
 
-        let now = Utc::now().to_rfc3339();
-        let filters_json = serde_json::to_string(&filters).unwrap_or_else(|_| "{}".to_string());
-        let ids_json = serde_json::to_string(&selected_review_ids).unwrap_or_else(|_| "[]".to_string());
-        let layout_json = serde_json::to_string(&layout).unwrap_or_else(|_| "{}".to_string());
-
-        conn.execute(
-            "INSERT INTO selection_tabs (platform, name, position, filters_json, selected_review_ids_json, layout_json, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                platform.as_str(),
-                clean_name,
-                max_pos + 1,
-                filters_json,
-                ids_json,
-                layout_json,
-                now
-            ],
-        )
-        .map_err(|e| format!("Failed to create selection tab: {}", e))?;
-
-        let new_id = conn.last_insert_rowid();
+            conn.last_insert_rowid()
+        };
         self.get_selection_tab(new_id)
     }
 
     pub fn update_selection_tab(&self, tab: &SelectionTab) -> Result<SelectionTab, String> {
-        let conn = self.open_conn()?;
         let now = Utc::now().to_rfc3339();
         let clean_name = if tab.name.trim().is_empty() {
-            "Unnamed Selection"
+            "Unnamed Selection".to_string()
         } else {
-            tab.name.trim()
+            tab.name.trim().to_string()
         };
         // Deduplicate selected_review_ids while preserving exact manual order
         let mut seen = std::collections::HashSet::new();
@@ -999,19 +1121,40 @@ impl Database {
         let ids_json = serde_json::to_string(&ordered_unique).unwrap_or_else(|_| "[]".to_string());
         let layout_json = serde_json::to_string(&tab.layout).unwrap_or_else(|_| "{}".to_string());
 
-        let changed = conn
-            .execute(
-                "UPDATE selection_tabs
-                 SET name = ?1, filters_json = ?2, selected_review_ids_json = ?3, layout_json = ?4, updated_at = ?5
-                 WHERE id = ?6",
-                params![clean_name, filters_json, ids_json, layout_json, now, tab.id],
-            )
-            .map_err(|e| format!("Failed to update selection tab #{}: {}", tab.id, e))?;
+        {
+            let conn = self.open_conn()?;
+            let mut stmt = conn
+                .prepare_cached(
+                    "UPDATE selection_tabs
+                     SET name = ?1, filters_json = ?2, selected_review_ids_json = ?3, layout_json = ?4, updated_at = ?5
+                     WHERE id = ?6",
+                )
+                .map_err(|e| format!("Failed to prepare update_selection_tab: {}", e))?;
+            let changed = stmt
+                .execute(params![
+                    &clean_name,
+                    filters_json,
+                    ids_json,
+                    layout_json,
+                    &now,
+                    tab.id
+                ])
+                .map_err(|e| format!("Failed to update selection tab #{}: {}", tab.id, e))?;
 
-        if changed == 0 {
-            return Err(format!("Selection tab #{} not found.", tab.id));
+            if changed == 0 {
+                return Err(format!("Selection tab #{} not found.", tab.id));
+            }
         }
-        self.get_selection_tab(tab.id)
+        Ok(SelectionTab {
+            id: tab.id,
+            platform: tab.platform.clone(),
+            name: clean_name,
+            position: tab.position,
+            filters: tab.filters.clone(),
+            selected_review_ids: ordered_unique,
+            layout: tab.layout.clone(),
+            updated_at: now,
+        })
     }
 
     pub fn delete_selection_tab(&self, tab_id: i64) -> Result<(), String> {

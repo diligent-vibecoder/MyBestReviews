@@ -24,7 +24,7 @@ use crate::jev_ranker::{
 use crate::language::language_display_name;
 use crate::models::{Platform, Review, ReviewWithScore, SelectionFilters, SelectionLayout};
 use crate::pdf_export::convert_svg_to_vector_pdf;
-use crate::poster_svg::render_poster_and_qr_svgs;
+use crate::poster_svg::{render_poster_and_qr_svgs, render_standalone_qr_card_for_mode};
 use axum::{
     body::Bytes,
     extract::{Request, State},
@@ -133,6 +133,15 @@ pub fn build_workspace_payload(
     platform: Platform,
     requested_tab_id: Option<i64>,
 ) -> Result<Value, String> {
+    build_workspace_payload_with_opts(state, platform, requested_tab_id, true)
+}
+
+pub fn build_workspace_payload_with_opts(
+    state: &AppState,
+    platform: Platform,
+    requested_tab_id: Option<i64>,
+    include_all_reviews: bool,
+) -> Result<Value, String> {
     let profile = state.db.get_store_profile(platform)?;
     let mut tabs = state.db.list_selection_tabs(platform)?;
     if tabs.is_empty() {
@@ -150,7 +159,9 @@ pub fn build_workspace_payload(
         .and_then(|tid| tabs.iter().find(|t| t.id == tid).cloned())
         .unwrap_or_else(|| tabs[0].clone());
 
-    let all_items = state.db.list_reviews_for_active_mode(platform)?;
+    let all_items = state
+        .db
+        .list_reviews_with_scores(platform, profile.mode != "live")?;
 
     // Build language distribution counts across all non-empty reviews in active mode
     let mut lang_tally: HashMap<String, usize> = HashMap::new();
@@ -174,18 +185,30 @@ pub fn build_workspace_payload(
         .collect();
     language_counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.code.cmp(&b.code)));
 
-    let all_reviews_summary: Vec<Value> = all_items
-        .iter()
-        .map(|item| {
-            json!({
-                "id": item.review.id,
-                "author_name": item.review.author_name,
-                "rating": item.review.rating,
-                "detected_lang": item.review.detected_lang,
-                "original_text": item.review.original_text,
-            })
-        })
-        .collect();
+    let all_reviews_val = if include_all_reviews {
+        serde_json::to_value(&all_items).unwrap_or_else(|_| json!([]))
+    } else {
+        Value::Null
+    };
+
+    let all_reviews_summary: Value = if include_all_reviews {
+        Value::Array(
+            all_items
+                .iter()
+                .map(|item| {
+                    json!({
+                        "id": item.review.id,
+                        "author_name": item.review.author_name,
+                        "rating": item.review.rating,
+                        "detected_lang": item.review.detected_lang,
+                        "original_text": item.review.original_text,
+                    })
+                })
+                .collect(),
+        )
+    } else {
+        Value::Null
+    };
 
     let ranked_reviews = filter_and_rank_reviews(all_items, &active_tab.filters);
 
@@ -207,18 +230,24 @@ pub fn build_workspace_payload(
 
     let render = render_poster_and_qr_svgs(&profile, &selected_plain_reviews, &active_tab.layout)?;
 
-    Ok(json!({
+    let mut resp = json!({
         "profile": profile,
         "activation": state.activation.get_status(),
         "tabs": tabs,
         "active_tab": active_tab,
         "language_counts": language_counts,
-        "all_reviews_summary": all_reviews_summary,
         "ranked_reviews": ranked_reviews,
         "selected_reviews": selected_reviews_with_score,
         "render": render,
         "exports_dir": state.exports_dir().to_string_lossy(),
-    }))
+    });
+    if include_all_reviews {
+        if let Some(obj) = resp.as_object_mut() {
+            obj.insert("all_reviews".to_string(), all_reviews_val);
+            obj.insert("all_reviews_summary".to_string(), all_reviews_summary);
+        }
+    }
+    Ok(resp)
 }
 
 fn sanitize_filename_part(raw: &str) -> String {
@@ -263,7 +292,12 @@ pub async fn dispatch_api_request(
                 .unwrap_or("google_maps");
             let platform = Platform::from_str_lossy(p_raw).map_err(|e| (400, e))?;
             let tab_id = query.get("tab_id").and_then(|s| s.parse::<i64>().ok());
-            build_workspace_payload(state, platform, tab_id).map_err(|e| (400, e))
+            let skip_all_reviews = query
+                .get("skip_all_reviews")
+                .map(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            build_workspace_payload_with_opts(state, platform, tab_id, !skip_all_reviews)
+                .map_err(|e| (400, e))
         }
 
         ("PUT", "/api/store") => {
@@ -345,6 +379,14 @@ pub async fn dispatch_api_request(
                 .get("id")
                 .and_then(|v| v.as_i64())
                 .ok_or_else(|| (400, "Missing selection tab 'id'.".to_string()))?;
+            let persist_only = payload
+                .get("persist_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let skip_all_reviews = payload
+                .get("skip_all_reviews")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let mut existing = state.db.get_selection_tab(tab_id).map_err(|e| (404, e))?;
 
             if let Some(n) = payload.get("name").and_then(|v| v.as_str()) {
@@ -364,8 +406,20 @@ pub async fn dispatch_api_request(
             }
 
             let updated = state.db.update_selection_tab(&existing).map_err(|e| (400, e))?;
+            if persist_only {
+                return Ok(json!({
+                    "ok": true,
+                    "active_tab": updated,
+                }));
+            }
             let platform = Platform::from_str_lossy(&updated.platform).map_err(|e| (400, e))?;
-            build_workspace_payload(state, platform, Some(updated.id)).map_err(|e| (400, e))
+            build_workspace_payload_with_opts(
+                state,
+                platform,
+                Some(updated.id),
+                !skip_all_reviews,
+            )
+            .map_err(|e| (400, e))
         }
 
         ("DELETE", "/api/tabs") => {
@@ -395,11 +449,23 @@ pub async fn dispatch_api_request(
                 .unwrap_or("google_maps");
             let platform = Platform::from_str_lossy(p_raw).map_err(|e| (400, e))?;
             let tab_id = payload.get("tab_id").and_then(|v| v.as_i64());
+            let persist_only = payload
+                .get("persist_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
 
             state
                 .db
                 .update_review_language(review_id, lang)
                 .map_err(|e| (400, e))?;
+            if persist_only {
+                let clean = lang.trim().to_lowercase();
+                return Ok(json!({
+                    "ok": true,
+                    "review_id": review_id,
+                    "detected_lang": clean,
+                }));
+            }
             build_workspace_payload(state, platform, tab_id).map_err(|e| (400, e))
         }
 
@@ -792,6 +858,36 @@ pub async fn dispatch_api_request(
             build_workspace_payload(state, Platform::Tripadvisor, None).map_err(|e| (400, e))
         }
 
+        ("GET", "/api/qr-card/previews") => {
+            let p_raw = query
+                .get("platform")
+                .map(|s| s.as_str())
+                .unwrap_or("google_maps");
+            let platform = Platform::from_str_lossy(p_raw).map_err(|e| (400, e))?;
+            let shape = match query
+                .get("shape")
+                .map(|s| s.trim().to_lowercase())
+                .as_deref()
+            {
+                Some("landscape") => "landscape",
+                Some("square") => "square",
+                _ => "portrait",
+            };
+            let profile = state.db.get_store_profile(platform).map_err(|e| (400, e))?;
+            let (read_svg, _) =
+                render_standalone_qr_card_for_mode(&profile, "read", shape).map_err(|e| (400, e))?;
+            let (leave_svg, _) =
+                render_standalone_qr_card_for_mode(&profile, "leave", shape).map_err(|e| (400, e))?;
+            let (both_svg, _) =
+                render_standalone_qr_card_for_mode(&profile, "both", shape).map_err(|e| (400, e))?;
+            Ok(json!({
+                "shape": shape,
+                "read_svg": read_svg,
+                "leave_svg": leave_svg,
+                "both_svg": both_svg,
+            }))
+        }
+
         ("POST", "/api/export") => {
             let p_raw = payload
                 .get("platform")
@@ -811,6 +907,16 @@ pub async fn dispatch_api_request(
                 .and_then(|v| v.as_str())
                 .unwrap_or("pdf")
                 .to_lowercase();
+            let qr_mode_opt = payload
+                .get("qr_mode")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| matches!(s.as_str(), "read" | "leave" | "both"));
+            let qr_shape_opt = payload
+                .get("qr_shape")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| matches!(s.as_str(), "portrait" | "landscape" | "square"));
 
             let profile = state.db.get_store_profile(platform).map_err(|e| (400, e))?;
             let tab = state.db.get_selection_tab(tab_id).map_err(|e| (404, e))?;
@@ -832,8 +938,20 @@ pub async fn dispatch_api_request(
             let rendered = render_poster_and_qr_svgs(&profile, &selected, &tab.layout)
                 .map_err(|e| (400, e))?;
 
+            let custom_qr_svg = if target == "qr_card" && (qr_mode_opt.is_some() || qr_shape_opt.is_some()) {
+                let mode = qr_mode_opt.as_deref().unwrap_or("leave");
+                let shape = qr_shape_opt.as_deref().unwrap_or("portrait");
+                Some(
+                    render_standalone_qr_card_for_mode(&profile, mode, shape)
+                        .map_err(|e| (400, e))?
+                        .0,
+                )
+            } else {
+                None
+            };
+
             let svg_str = if target == "qr_card" {
-                &rendered.standalone_qr_svg
+                custom_qr_svg.as_deref().unwrap_or(&rendered.standalone_qr_svg)
             } else {
                 &rendered.main_poster_svg
             };
@@ -856,12 +974,23 @@ pub async fn dispatch_api_request(
 
             let date_tag = Utc::now().format("%Y%m%d-%H%M%S");
             let file_stem = if target == "qr_card" {
-                format!(
-                    "{}-{}-qr-card-{}",
-                    platform.as_str(),
-                    sanitize_filename_part(&profile.store_name),
-                    date_tag
-                )
+                if qr_mode_opt.is_some() || qr_shape_opt.is_some() {
+                    format!(
+                        "{}-{}-qr-card-{}-{}-{}",
+                        platform.as_str(),
+                        sanitize_filename_part(&profile.store_name),
+                        qr_mode_opt.as_deref().unwrap_or("leave"),
+                        qr_shape_opt.as_deref().unwrap_or("portrait"),
+                        date_tag
+                    )
+                } else {
+                    format!(
+                        "{}-{}-qr-card-{}",
+                        platform.as_str(),
+                        sanitize_filename_part(&profile.store_name),
+                        date_tag
+                    )
+                }
             } else {
                 format!(
                     "{}-{}-{}-{}",
@@ -2226,6 +2355,348 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("poster-lang-flag"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_fast_filter_persistence_and_skip_all_reviews() {
+        let dir = temp_test_dir("fast_filter_persist");
+        let state = AppState::new(Some(dir.clone()), true).unwrap();
+
+        let ws = dispatch_api_request(&state, "GET", "/api/workspace?platform=google_maps", None)
+            .await
+            .unwrap();
+        let all_reviews = ws["all_reviews"].as_array().expect("all_reviews array present");
+        assert!(all_reviews.len() >= 30);
+        let tab_id = ws["active_tab"]["id"].as_i64().unwrap();
+        let first_rev_id = all_reviews[0]["id"].as_i64().unwrap();
+
+        // 1. persist_only filter update skips poster SVG rendering and full review serialization
+        let t0 = std::time::Instant::now();
+        let fast_put = dispatch_api_request(
+            &state,
+            "PUT",
+            "/api/tabs",
+            Some(json!({
+                "id": tab_id,
+                "filters": {
+                    "languages": ["it", "fr"],
+                    "min_rating": 4.0,
+                    "date_preset": "all",
+                    "ranking_preset": "most_recent",
+                    "specialty_prompt": "",
+                    "hide_empty_text": true
+                },
+                "persist_only": true
+            })),
+        )
+        .await
+        .unwrap();
+        let elapsed_persist = t0.elapsed();
+        assert_eq!(fast_put["ok"], true);
+        assert!(fast_put.get("render").is_none());
+        assert_eq!(
+            fast_put["active_tab"]["filters"]["languages"],
+            json!(["it", "fr"])
+        );
+        assert!(
+            elapsed_persist.as_millis() < 100,
+            "Expected sub-millisecond persist_only tab update, took {:?}",
+            elapsed_persist
+        );
+
+        // 2. skip_all_reviews=1 on GET /api/workspace omits redundant all_reviews payload while preserving filtered results
+        let slim_ws = dispatch_api_request(
+            &state,
+            "GET",
+            &format!("/api/workspace?platform=google_maps&tab_id={}&skip_all_reviews=1", tab_id),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(slim_ws.get("all_reviews").is_none());
+        let ranked = slim_ws["ranked_reviews"].as_array().unwrap();
+        assert!(!ranked.is_empty());
+        assert!(ranked
+            .iter()
+            .all(|r| r["detected_lang"] == "it" || r["detected_lang"] == "fr"));
+
+        // 3. persist_only language override updates SQLite immediately without full workspace rebuild
+        let lang_put = dispatch_api_request(
+            &state,
+            "PUT",
+            "/api/reviews/language",
+            Some(json!({
+                "platform": "google_maps",
+                "tab_id": tab_id,
+                "review_id": first_rev_id,
+                "detected_lang": "de",
+                "persist_only": true
+            })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(lang_put["ok"], true);
+        assert_eq!(lang_put["detected_lang"], "de");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_qr_demo_vs_live_missing_placeholder_and_export() {
+        let dir = temp_test_dir("qr_missing_placeholder");
+        let state = AppState::new(Some(dir.clone()), true).unwrap();
+
+        // 1. Initial Demo Mode has a real vector QR code and NO missing placeholder
+        let ws_demo = dispatch_api_request(&state, "GET", "/api/workspace?platform=google_maps", None)
+            .await
+            .unwrap();
+        let tab_id = ws_demo["active_tab"]["id"].as_i64().unwrap();
+        let demo_main_svg = ws_demo["render"]["main_poster_svg"].as_str().unwrap();
+        let demo_qr_svg = ws_demo["render"]["standalone_qr_svg"].as_str().unwrap();
+        assert!(demo_main_svg.contains(r#"shape-rendering="crispEdges""#));
+        assert!(!demo_main_svg.contains("poster-qr-missing"));
+        assert!(demo_qr_svg.contains(r#"shape-rendering="crispEdges""#));
+        assert!(!demo_qr_svg.contains("poster-qr-missing"));
+
+        // 2. Exit Demo Mode by importing reviews.json WITHOUT specifying a QR link:
+        //    must NOT retain the previous demo QR or generate a fake fallback QR;
+        //    must render the missing image placeholder instead!
+        let reviews_json = serde_json::to_vec(&json!({
+            "title": "Pasticceria Sole",
+            "reviews": [{
+                "reviewId": "r_sole_1",
+                "reviewer": { "displayName": "Chiara Verdi" },
+                "starRating": "FIVE",
+                "comment": "Sfogliatelle calde meravigliose e caffè espresso impeccabile!",
+                "createTime": "2026-12-10T09:00:00Z"
+            }]
+        }))
+        .unwrap();
+        let ws_live_no_qr = dispatch_api_request(
+            &state,
+            "POST",
+            "/api/ingest/google-takeout",
+            Some(json!({
+                "file_name": "reviews.json",
+                "bytes_b64": B64.encode(&reviews_json),
+                "review_qr_url": "",
+                "read_reviews_qr_url": ""
+            })),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(ws_live_no_qr["profile"]["mode"], "live");
+        assert_eq!(ws_live_no_qr["profile"]["review_qr_url"], "");
+        assert_eq!(ws_live_no_qr["profile"]["read_reviews_qr_url"], "");
+        let live_main_svg = ws_live_no_qr["render"]["main_poster_svg"].as_str().unwrap();
+        let live_qr_svg = ws_live_no_qr["render"]["standalone_qr_svg"].as_str().unwrap();
+        assert!(live_main_svg.contains("poster-qr-missing"));
+        assert!(!live_main_svg.contains(r#"shape-rendering="crispEdges""#));
+        assert!(live_qr_svg.contains("poster-qr-missing"));
+        assert!(!live_qr_svg.contains(r#"shape-rendering="crispEdges""#));
+
+        // Exporting both main poster and standalone QR card PDFs succeeds with missing placeholder rendered
+        for target in ["main_poster", "qr_card"] {
+            let exp = dispatch_api_request(
+                &state,
+                "POST",
+                "/api/export",
+                Some(json!({
+                    "platform": "google_maps",
+                    "tab_id": tab_id,
+                    "target": target,
+                    "format": "pdf",
+                    "save_to_disk": false
+                })),
+            )
+            .await
+            .unwrap();
+            let pdf_bytes = B64.decode(exp["bytes_b64"].as_str().unwrap()).unwrap();
+            assert!(pdf_bytes.starts_with(b"%PDF-"));
+        }
+
+        // 3. Entering an invalid/shitty link keeps showing the missing image placeholder
+        for bad_link in [
+            "not a url",
+            "https://foo",
+            "https://mybestreviews.local",
+            "http://localhost:8080/review",
+            "https://g.page/r/BottegaCaffeGelatoDemo/review",
+        ] {
+            let ws_bad = dispatch_api_request(
+                &state,
+                "PUT",
+                "/api/store",
+                Some(json!({
+                    "platform": "google_maps",
+                    "tab_id": tab_id,
+                    "review_qr_url": bad_link
+                })),
+            )
+            .await
+            .unwrap();
+            let svg_bad = ws_bad["render"]["main_poster_svg"].as_str().unwrap();
+            assert!(
+                svg_bad.contains("poster-qr-missing") && !svg_bad.contains(r#"shape-rendering="crispEdges""#),
+                "Expected missing placeholder for inappropriate link '{bad_link}'"
+            );
+        }
+
+        // 4. Setting an appropriate link renders a real QR code
+        let ws_good = dispatch_api_request(
+            &state,
+            "PUT",
+            "/api/store",
+            Some(json!({
+                "platform": "google_maps",
+                "tab_id": tab_id,
+                "review_qr_url": "https://g.page/r/PasticceriaSoleReal/review"
+            })),
+        )
+        .await
+        .unwrap();
+        assert!(!ws_good["render"]["main_poster_svg"]
+            .as_str()
+            .unwrap()
+            .contains("poster-qr-missing"));
+        assert!(ws_good["render"]["main_poster_svg"]
+            .as_str()
+            .unwrap()
+            .contains(r#"shape-rendering="crispEdges""#));
+
+        // 5. Clearing the link back to empty restores the missing image placeholder (never keeps previous QR!)
+        let ws_cleared = dispatch_api_request(
+            &state,
+            "PUT",
+            "/api/store",
+            Some(json!({
+                "platform": "google_maps",
+                "tab_id": tab_id,
+                "review_qr_url": ""
+            })),
+        )
+        .await
+        .unwrap();
+        assert!(ws_cleared["render"]["main_poster_svg"]
+            .as_str()
+            .unwrap()
+            .contains("poster-qr-missing"));
+        assert!(!ws_cleared["render"]["main_poster_svg"]
+            .as_str()
+            .unwrap()
+            .contains(r#"shape-rendering="crispEdges""#));
+
+        // 6. Toggling mode back to demo restores demo QR, and switching back to live clears demo QR
+        let ws_back_demo = dispatch_api_request(
+            &state,
+            "PUT",
+            "/api/store",
+            Some(json!({
+                "platform": "google_maps",
+                "tab_id": tab_id,
+                "mode": "demo"
+            })),
+        )
+        .await
+        .unwrap();
+        assert!(!ws_back_demo["render"]["main_poster_svg"]
+            .as_str()
+            .unwrap()
+            .contains("poster-qr-missing"));
+
+        let ws_back_live = dispatch_api_request(
+            &state,
+            "PUT",
+            "/api/store",
+            Some(json!({
+                "platform": "google_maps",
+                "tab_id": tab_id,
+                "mode": "live"
+            })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ws_back_live["profile"]["review_qr_url"], "");
+        assert!(ws_back_live["render"]["main_poster_svg"]
+            .as_str()
+            .unwrap()
+            .contains("poster-qr-missing"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_qr_card_previews_and_export_modes_and_shapes() {
+        let dir = temp_test_dir("qr_card_modal_export");
+        let state = AppState::new(Some(dir.clone()), true).unwrap();
+
+        let ws = dispatch_api_request(&state, "GET", "/api/workspace?platform=google_maps", None)
+            .await
+            .unwrap();
+        let tab_id = ws["active_tab"]["id"].as_i64().unwrap();
+
+        for (shape, expected_vb) in [
+            ("portrait", r#"viewBox="0 0 297.64 419.53""#),
+            ("landscape", r#"viewBox="0 0 419.53 297.64""#),
+            ("square", r#"viewBox="0 0 340.16 340.16""#),
+        ] {
+            let previews = dispatch_api_request(
+                &state,
+                "GET",
+                &format!("/api/qr-card/previews?platform=google_maps&shape={}", shape),
+                None,
+            )
+            .await
+            .unwrap();
+
+            let read_svg = previews["read_svg"].as_str().unwrap();
+            let leave_svg = previews["leave_svg"].as_str().unwrap();
+            let both_svg = previews["both_svg"].as_str().unwrap();
+
+            assert!(read_svg.contains(expected_vb), "read_svg viewBox mismatch for {shape}");
+            assert!(leave_svg.contains(expected_vb), "leave_svg viewBox mismatch for {shape}");
+            assert!(both_svg.contains(expected_vb), "both_svg viewBox mismatch for {shape}");
+
+            assert!(read_svg.contains("Read our reviews") && !read_svg.contains("Leave us a review"));
+            assert!(leave_svg.contains("Leave us a review") && !leave_svg.contains("Read our reviews"));
+            assert!(both_svg.contains("Leave us a review") && both_svg.contains("Read our reviews"));
+
+            for mode in ["read", "leave", "both"] {
+                for format in ["pdf", "svg"] {
+                    let exp = dispatch_api_request(
+                        &state,
+                        "POST",
+                        "/api/export",
+                        Some(json!({
+                            "platform": "google_maps",
+                            "tab_id": tab_id,
+                            "target": "qr_card",
+                            "format": format,
+                            "qr_mode": mode,
+                            "qr_shape": shape,
+                            "save_to_disk": false
+                        })),
+                    )
+                    .await
+                    .unwrap();
+
+                    let fname = exp["file_name"].as_str().unwrap();
+                    assert!(fname.contains(mode), "Expected mode '{mode}' in filename '{fname}'");
+                    assert!(fname.contains(shape), "Expected shape '{shape}' in filename '{fname}'");
+
+                    let bytes = B64.decode(exp["bytes_b64"].as_str().unwrap()).unwrap();
+                    if format == "pdf" {
+                        assert!(bytes.starts_with(b"%PDF-"));
+                    } else {
+                        let svg_text = std::str::from_utf8(&bytes).unwrap();
+                        assert!(svg_text.contains(expected_vb));
+                    }
+                }
+            }
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
